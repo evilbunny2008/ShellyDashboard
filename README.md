@@ -1,6 +1,6 @@
 # Shelly Dashboard
 
-A self-hosted replacement for the Shelly Cloud energy views, for the **Shelly Pro 3EM** in monophase (EM1) mode. Readings are polled locally over Modbus TCP by Node-RED, logged to MariaDB once a minute, and shown on a small PHP dashboard. Nothing leaves your network.
+A self-hosted replacement for the Shelly Cloud energy views, for the **Shelly Pro 3EM** on a single-phase or three-phase supply. Readings are polled locally over Modbus TCP by Node-RED, logged to MariaDB once a minute, and shown on a small PHP dashboard. Nothing leaves your network.
 
 - **Live view.** Power, voltage, current, power factor and frequency per channel, refreshed every 2 seconds straight from the meter, plus today's energy in and out.
 - **History.** Day view with a 1-minute power curve and hourly energy. Month and year views with daily and monthly energy bars and per-channel totals.
@@ -21,7 +21,7 @@ Shelly Pro 3EM ──Modbus TCP──▶ Node-RED ──▶ MQTT  shelly/fast/* 
 
 ## Requirements
 
-- Shelly Pro 3EM set to the **monophase** profile, with **Modbus TCP enabled** (device web UI → Settings → Modbus)
+- Shelly Pro 3EM set to the **monophase** profile, even on a three-phase supply (see [Example layouts](#example-layouts)), with **Modbus TCP enabled** (device web UI → Settings → Modbus)
 - Node-RED with [`node-red-contrib-modbus`](https://flows.nodered.org/node/node-red-contrib-modbus) and [`node-red-node-mysql`](https://flows.nodered.org/node/node-red-node-mysql)
 - An MQTT broker
 - MariaDB 10.5+ (or MySQL 8)
@@ -54,7 +54,7 @@ Edit `config.php`:
 | `device` | Base URL of the meter, e.g. `http://192.168.0.100`. Used by the live view. |
 | `tz` | Time zone for day, month and year boundaries, e.g. `Australia/Sydney`. |
 | `secret` | **Required.** At least 32 random characters; signs login cookies. Changing it logs everyone out. |
-| `channels` | Name and in/out labels for `em1:0`–`em1:2` (see [Sign convention](#sign-convention)). |
+| `channels` | Name and in/out labels for `em1:0`–`em1:2` (see [Example layouts](#example-layouts)). |
 
 ### 3. Create the database
 
@@ -108,17 +108,39 @@ curl -X POST -d '{"id":1,"method":"Cloud.SetConfig","params":{"config":{"enable"
 
 This stops remote access through the Shelly app.
 
-## Sign convention
+## Example layouts
 
-Positive power increments the meter's **import** counter (`total_act_energy`); negative power increments the **export** counter (`total_act_ret_energy`). The `imp` and `exp` labels in `config.php` name those directions per channel, for example:
+The meter has three current clamps (CTs) and three voltage inputs (A, B, C). In the **monophase** profile each channel `em1:N` is an independent meter, using CT *N* and voltage input A, B or C respectively. Both layouts below use that profile; `config.php.sample` contains both.
+
+### Single-phase supply, three circuits
+
+Bridge the A, B and C voltage terminals to the one phase, and put a CT on each circuit you want to measure:
 
 ```php
-0 => ['name' => 'Mains',   'imp' => 'Grid import', 'exp' => 'Grid export'],
-1 => ['name' => 'Battery', 'imp' => 'Charged',     'exp' => 'Discharged'],
-2 => ['name' => 'Solar',   'imp' => 'Consumed',    'exp' => 'Produced'],
+'channels' => [
+	0 => ['name' => 'Mains',   'imp' => 'Grid import', 'exp' => 'Grid export'],
+	1 => ['name' => 'Battery', 'imp' => 'Charged',     'exp' => 'Discharged'],
+	2 => ['name' => 'Solar',   'imp' => 'Consumed',    'exp' => 'Produced'],
+],
 ```
 
-If a CT clamp is fitted the other way round, either flip it or enable **Reverse** for that channel in the device settings.
+### Three-phase supply, one CT per phase
+
+Connect phases L1, L2 and L3 to voltage terminals A, B and C, and put CT 1, 2 and 3 on the matching incoming phases. Each CT must be on the same phase as its voltage input, or power and power factor will be wrong.
+
+```php
+'channels' => [
+	0 => ['name' => 'Phase L1', 'imp' => 'Grid import', 'exp' => 'Grid export'],
+	1 => ['name' => 'Phase L2', 'imp' => 'Grid import', 'exp' => 'Grid export'],
+	2 => ['name' => 'Phase L3', 'imp' => 'Grid import', 'exp' => 'Grid export'],
+],
+```
+
+Each phase is metered separately, so import on one phase and export on another at the same moment are both counted rather than cancelling out. Many retailers bill three-phase sites on the **net** across all phases instead, so per-phase totals can be higher than your bill. The **triphase** device profile, which reports a combined net total, is not supported yet.
+
+### Sign convention
+
+Positive power increments the meter's **import** counter (`total_act_energy`); negative power increments the **export** counter (`total_act_ret_energy`). The `imp` and `exp` labels name those two directions for each channel. If a CT clamp is fitted the other way round, either flip it or enable **Reverse** for that channel in the device settings.
 
 ## Reference
 
