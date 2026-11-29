@@ -1,4 +1,8 @@
-<?php $cfg = require __DIR__ . '/config.php'; ?>
+<?php
+require __DIR__ . '/auth.php';
+$me  = require_login();
+$cfg = require __DIR__ . '/config.php';
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -27,6 +31,9 @@ h1 { font-size: 20px; margin: 0; font-weight: 600; }
 #dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
 #dot.ok { background: var(--exp); } #dot.err { background: var(--imp); }
 #upd { color: var(--muted); font-size: 13px; margin-left: auto; }
+header form { margin: 0; }
+.out { border: 1px solid var(--line); background: var(--card); color: var(--muted); border-radius: 8px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.out:hover { color: var(--text); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
 .tile .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
@@ -57,7 +64,8 @@ th { color: var(--muted); font-weight: 600; font-size: 13px; }
 </head>
 <body>
 <main>
-	<header><span id="dot"></span><h1>Energy Monitor</h1><span id="upd"></span></header>
+	<header><span id="dot"></span><h1>Energy Monitor</h1><span id="upd"></span>
+		<form method="post" action="login.php"><button class="out" name="action" value="logout" title="Signed in as <?= htmlspecialchars($me) ?>">Sign out</button></form></header>
 	<section class="tiles" id="tiles"></section>
 
 	<div class="controls">
@@ -80,6 +88,12 @@ const TZ = <?= json_encode($cfg['tz']) ?>;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const col = i => css('--c' + i);
 const fmt = (v, d = 0) => v == null ? '–' : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+// all API calls go through here; an expired login bounces to the sign-in page
+async function api(q) {
+	const r = await fetch('api.php?' + q);
+	if (r.status === 401) { location.href = 'login.php'; throw new Error('login required'); }
+	return r;
+}
 const ymd = d => d.toLocaleDateString('en-CA', { timeZone: TZ });  // YYYY-MM-DD in device tz
 
 let view = 'day', sel = 0, cur = new Date(ymd(new Date()) + 'T12:00:00'), todayE = null;
@@ -101,7 +115,7 @@ tiles.innerHTML = Object.entries(CH).map(([i, c]) => `
 async function live() {
 	const dot = document.getElementById('dot');
 	try {
-		const r = await fetch('api.php?a=live'); if (!r.ok) throw 0;
+		const r = await api('a=live'); if (!r.ok) throw 0;
 		const d = await r.json();
 		for (const [i, v] of Object.entries(d.channels)) {
 			const t = document.getElementById('t' + i), c = CH[i];
@@ -151,7 +165,7 @@ async function load() {
 	const err = document.getElementById('err'); err.textContent = '';
 	let d;
 	try {
-		const r = await fetch(`api.php?a=${view}&${k}=${v}`); d = await r.json();
+		const r = await api(`a=${view}&${k}=${v}`); d = await r.json();
 		if (!r.ok) throw new Error(d.error || r.status);
 	} catch (e) { err.textContent = 'Could not load data: ' + e.message; return; }
 
@@ -215,7 +229,7 @@ function drawTotals(d) {
 }
 
 async function today() {
-	try { const r = await fetch('api.php?a=day&date=' + ymd(new Date())); if (r.ok) todayE = (await r.json()).energy; } catch {}
+	try { const r = await api('a=day&date=' + ymd(new Date())); if (r.ok) todayE = (await r.json()).energy; } catch {}
 }
 
 today().then(live);

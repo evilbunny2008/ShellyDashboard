@@ -4,6 +4,9 @@
 //   ?a=day&date=YYYY-MM-DD          minute power curve + hourly energy for one local day
 //   ?a=month&month=YYYY-MM          daily energy for one month
 //   ?a=year&year=YYYY               monthly energy for one year
+require __DIR__ . '/auth.php';
+require_login(true);
+
 header('Content-Type: application/json');
 header('Cache-Control: no-store');
 

@@ -9,10 +9,11 @@ return [
 	],
 	'device' => 'http://192.168.0.100',   // Shelly Pro 3EM local RPC (live view only)
 	'tz'     => 'Australia/Sydney',
+	'secret' => '',                    // REQUIRED for login: generate with  openssl rand -hex 32
 	// Sign convention: positive power = "imp" counter, negative power = "exp" counter
 	'channels' => [
 		0 => ['name' => 'Channel1',     'imp' => 'Grid import', 'exp' => 'Grid export'],
-		0 => ['name' => 'Channel2',     'imp' => 'Grid import', 'exp' => 'Grid export'],
-		0 => ['name' => 'Channel3',     'imp' => 'Grid import', 'exp' => 'Grid export'],
+		1 => ['name' => 'Channel2',     'imp' => 'Grid import', 'exp' => 'Grid export'],
+		2 => ['name' => 'Channel3',     'imp' => 'Grid import', 'exp' => 'Grid export'],
 	],
 ];
