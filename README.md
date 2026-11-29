@@ -83,15 +83,16 @@ The energy counters are read by the logger flow itself.
 ### 5. Add a login
 
 ```sh
-php setup/passwd.php admin          # prompts for the password (minimum 8 characters)
+php setup/passwd.php admin          # generates and prints a random password
 ```
 
 Then browse to the site and sign in. Logins are stored as bcrypt hashes in `users.php`, which is gitignored.
 
 | Command | |
 |---|---|
-| `php setup/passwd.php <user>` | Add a user or change a password (prompts) |
-| `php setup/passwd.php <user> <password>` | Same, non-interactive |
+| `php setup/passwd.php <user>` | Add a user, or reset their password, to a random 16-character password (printed once) |
+| `php setup/passwd.php <user> <password>` | Add a user or set this password (minimum 8 characters) |
+| `php setup/passwd.php -p <user>` | Same, but prompts for the password so it stays out of your shell history |
 | `php setup/passwd.php -l` | List users |
 | `php setup/passwd.php -d <user>` | Delete a user |
 
