@@ -1,0 +1,193 @@
+[
+ {
+  "id": "5e11ae1000000001",
+  "type": "tab",
+  "label": "Shelly Logger",
+  "disabled": false,
+  "info": "Shelly Pro 3EM -> MQTT energy counters + MariaDB minute log (shelly.em_minute)."
+ },
+ {
+  "id": "5e11ae1000000002",
+  "type": "comment",
+  "z": "5e11ae1000000001",
+  "name": "Energy counters (Wh) every 10 s -> flow.energy + MQTT shelly/energy/em1:N (retained)",
+  "x": 330,
+  "y": 40,
+  "wires": []
+ },
+ {
+  "id": "5e11ae1000000003",
+  "type": "modbus-read",
+  "z": "5e11ae1000000001",
+  "name": "EM1Data 2300",
+  "topic": "",
+  "showStatusActivities": false,
+  "logIOActivities": false,
+  "showErrors": true,
+  "showWarnings": true,
+  "unitid": "",
+  "dataType": "InputRegister",
+  "adr": "2300",
+  "quantity": "60",
+  "rate": "10",
+  "rateUnit": "s",
+  "delayOnStart": true,
+  "enableDeformedMessages": false,
+  "startDelayTime": "2",
+  "server": "943d950c38be6952",
+  "useIOFile": false,
+  "ioFile": "",
+  "useIOForPayload": false,
+  "emptyMsgOnFail": false,
+  "x": 140,
+  "y": 80,
+  "wires": [
+   [],
+   [
+    "5e11ae1000000004"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae1000000004",
+  "type": "function",
+  "z": "5e11ae1000000001",
+  "name": "parse energy",
+  "func": "// Shelly Pro 3EM EM1Data via Modbus FC4, address 2300, quantity 60\n// em1data:N block every 20 registers; +10 = total_act_energy Wh, +12 = total_act_ret_energy Wh\nconst buf = msg.payload.buffer;\nconst f = (reg) => {\n  const o = reg * 2;\n  return Buffer.from([buf[o + 2], buf[o + 3], buf[o], buf[o + 1]]).readFloatBE(0);\n};\nconst energy = [];\nfor (let i = 0; i < 3; i++) {\n  const b = i * 20;\n  const imp = f(b + 10), exp = f(b + 12);\n  if (!isFinite(imp) || !isFinite(exp) || imp < 0 || exp < 0) return null;\n  energy.push({ channel: i, import_wh: Math.round(imp * 100) / 100, export_wh: Math.round(exp * 100) / 100 });\n}\nflow.set('energy', energy);\nnode.status({ text: energy.map(e => (e.import_wh / 1000).toFixed(1) + '/' + (e.export_wh / 1000).toFixed(1)).join('  ') + ' kWh' });\nreturn [energy.map(e => ({ topic: `shelly/energy/em1:${e.channel}`, payload: e }))];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 340,
+  "y": 80,
+  "wires": [
+   [
+    "5e11ae1000000005"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae1000000005",
+  "type": "mqtt out",
+  "z": "5e11ae1000000001",
+  "name": "retained",
+  "topic": "",
+  "qos": "0",
+  "retain": "true",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "dae83621f653a9b6",
+  "x": 530,
+  "y": 80,
+  "wires": []
+ },
+ {
+  "id": "5e11ae1000000006",
+  "type": "comment",
+  "z": "5e11ae1000000001",
+  "name": "1 s power -> 1 min avg/min/max + counters -> MariaDB",
+  "x": 260,
+  "y": 160,
+  "wires": []
+ },
+ {
+  "id": "5e11ae1000000007",
+  "type": "mqtt in",
+  "z": "5e11ae1000000001",
+  "name": "",
+  "topic": "shelly/fast/all",
+  "qos": "0",
+  "datatype": "json",
+  "broker": "dae83621f653a9b6",
+  "nl": false,
+  "rap": false,
+  "rh": "0",
+  "inputs": 0,
+  "x": 130,
+  "y": 200,
+  "wires": [
+   [
+    "5e11ae1000000008"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae1000000008",
+  "type": "function",
+  "z": "5e11ae1000000001",
+  "name": "minute aggregate",
+  "func": "// Rolls the 1 s readings from shelly/fast/all into one row per channel per minute\n// and emits a single multi-row INSERT when the minute changes.\nconst rows = msg.payload;\nif (!Array.isArray(rows)) return null;\n\nconst now = Math.floor(Date.now() / 1000);\nconst minute = now - (now % 60);\nlet acc = context.get('acc');\nlet out = null;\n\nif (acc && acc.minute !== minute) {\n  const energy = flow.get('energy') || [];\n  const params = [], values = [];\n  for (const ch of Object.keys(acc.ch)) {\n    const a = acc.ch[ch];\n    if (!a.n) continue;\n    const e = energy[ch] || {};\n    values.push('(?,?,?,?,?,?,?,?,?,?,?,?,?)');\n    params.push(acc.minute, +ch, a.n,\n      a.p / a.n, a.pmin, a.pmax, a.s / a.n,\n      a.v / a.n, a.i / a.n, a.pf / a.n, a.f / a.n,\n      e.import_wh ?? null, e.export_wh ?? null);\n  }\n  if (values.length) {\n    out = {\n      topic: 'INSERT INTO em_minute (ts,ch,n,p_avg,p_min,p_max,s_avg,v_avg,i_avg,pf_avg,f_avg,e_imp,e_exp) VALUES '\n        + values.join(',')\n        + ' ON DUPLICATE KEY UPDATE n=VALUES(n),p_avg=VALUES(p_avg),p_min=VALUES(p_min),p_max=VALUES(p_max),'\n        + 's_avg=VALUES(s_avg),v_avg=VALUES(v_avg),i_avg=VALUES(i_avg),pf_avg=VALUES(pf_avg),f_avg=VALUES(f_avg),'\n        + 'e_imp=VALUES(e_imp),e_exp=VALUES(e_exp)',\n      payload: params\n    };\n    node.status({ text: new Date(acc.minute * 1000).toLocaleTimeString() + ' \u00b7 ' + values.length + ' rows' });\n  }\n  acc = null;\n}\n\nif (!acc) acc = { minute, ch: {} };\nfor (const r of rows) {\n  if (typeof r.power !== 'number' || !isFinite(r.power)) continue;\n  const a = acc.ch[r.channel] || (acc.ch[r.channel] = { n: 0, p: 0, pmin: Infinity, pmax: -Infinity, s: 0, v: 0, i: 0, pf: 0, f: 0 });\n  a.n++;\n  a.p += r.power; a.pmin = Math.min(a.pmin, r.power); a.pmax = Math.max(a.pmax, r.power);\n  a.s += r.apparent; a.v += r.voltage; a.i += r.current; a.pf += r.pf; a.f += r.freq;\n}\ncontext.set('acc', acc);\nreturn out;\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 340,
+  "y": 200,
+  "wires": [
+   [
+    "5e11ae1000000009"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae1000000009",
+  "type": "mysql",
+  "z": "5e11ae1000000001",
+  "mydb": "5e11ae100000000c",
+  "name": "em_minute",
+  "x": 540,
+  "y": 200,
+  "wires": [
+   []
+  ]
+ },
+ {
+  "id": "5e11ae100000000a",
+  "type": "catch",
+  "z": "5e11ae1000000001",
+  "name": "",
+  "scope": null,
+  "uncaught": false,
+  "x": 120,
+  "y": 260,
+  "wires": [
+   [
+    "5e11ae100000000b"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae100000000b",
+  "type": "debug",
+  "z": "5e11ae1000000001",
+  "name": "logger errors",
+  "active": true,
+  "tosidebar": true,
+  "console": true,
+  "tostatus": false,
+  "complete": "error",
+  "targetType": "msg",
+  "statusVal": "",
+  "statusType": "auto",
+  "x": 320,
+  "y": 260,
+  "wires": []
+ },
+ {
+  "id": "5e11ae100000000c",
+  "type": "MySQLdatabase",
+  "name": "shelly db",
+  "host": "127.0.0.1",
+  "port": "3306",
+  "db": "shelly",
+  "tz": "",
+  "charset": "UTF8"
+ }
+]

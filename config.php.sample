@@ -1,0 +1,18 @@
+<?php
+// Shelly Pro 3EM local dashboard — configuration (no output; safe to sit in web root)
+return [
+	'db' => [
+		'host' => '127.0.0.1',
+		'name' => 'shelly',
+		'user' => 'shelly',
+		'pass' => 'PASSWORD',
+	],
+	'device' => 'http://192.168.0.100',   // Shelly Pro 3EM local RPC (live view only)
+	'tz'     => 'Australia/Sydney',
+	// Sign convention: positive power = "imp" counter, negative power = "exp" counter
+	'channels' => [
+		0 => ['name' => 'Channel1',     'imp' => 'Grid import', 'exp' => 'Grid export'],
+		0 => ['name' => 'Channel2',     'imp' => 'Grid import', 'exp' => 'Grid export'],
+		0 => ['name' => 'Channel3',     'imp' => 'Grid import', 'exp' => 'Grid export'],
+	],
+];

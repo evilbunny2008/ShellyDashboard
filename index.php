@@ -1,0 +1,227 @@
+<?php $cfg = require __DIR__ . '/config.php'; ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Energy Monitor</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#3a6ea5">
+<style>
+:root {
+	--bg: #f6f7f9; --card: #fff; --text: #1b1f24; --muted: #6a737d; --line: #e3e6ea;
+	--imp: #d1495b; --exp: #2a9d8f; --accent: #3a6ea5;
+	--c0: #3a6ea5; --c1: #e9a23b; --c2: #2a9d8f;
+}
+@media (prefers-color-scheme: dark) {
+	:root { --bg: #111418; --card: #1a1f25; --text: #e6e8eb; --muted: #8b949e; --line: #2b323a;
+		--imp: #ef6f7f; --exp: #4cc3b4; --accent: #6ea4dc; --c0: #6ea4dc; --c1: #f0b85a; --c2: #4cc3b4; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+h1 { font-size: 20px; margin: 0; font-weight: 600; }
+#dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+#dot.ok { background: var(--exp); } #dot.err { background: var(--imp); }
+#upd { color: var(--muted); font-size: 13px; margin-left: auto; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.tile .name { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.tile .name i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.tile .pw { font-size: 32px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 4px 0 0; }
+.tile .dir { font-size: 13px; font-weight: 600; }
+.tile .meta, .tile .today { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.tile .today { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 6px; }
+.imp { color: var(--imp); } .exp { color: var(--exp); }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
+.seg button { border: 0; background: none; color: var(--text); padding: 7px 12px; font: inherit; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button.on { background: var(--accent); color: #fff; }
+.nav { display: inline-flex; align-items: center; gap: 6px; }
+.nav button { border: 1px solid var(--line); background: var(--card); color: var(--text); border-radius: 8px; width: 34px; height: 34px; font-size: 16px; cursor: pointer; }
+#period { min-width: 130px; text-align: center; font-weight: 600; }
+.card h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+.chart { position: relative; height: 300px; }
+.stack { display: grid; gap: 12px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; }
+#err { color: var(--imp); }
+@media (max-width: 560px) { .chart { height: 240px; } .tile .pw { font-size: 28px; } }
+</style>
+</head>
+<body>
+<main>
+	<header><span id="dot"></span><h1>Energy Monitor</h1><span id="upd"></span></header>
+	<section class="tiles" id="tiles"></section>
+
+	<div class="controls">
+		<div class="seg" id="view"><button data-v="day" class="on">Day</button><button data-v="month">Month</button><button data-v="year">Year</button></div>
+		<div class="nav"><button id="prev" aria-label="Previous">‹</button><span id="period"></span><button id="next" aria-label="Next">›</button></div>
+		<div class="seg" id="chan"></div>
+		<span id="err"></span>
+	</div>
+
+	<div class="stack">
+		<div class="card" id="powerCard"><h2>Power (1-minute average, W)</h2><div class="chart"><canvas id="power"></canvas></div></div>
+		<div class="card"><h2 id="energyTitle">Energy (kWh)</h2><div class="chart"><canvas id="energy"></canvas></div></div>
+		<div class="card"><h2>Totals for period (kWh)</h2><table id="totals"></table></div>
+	</div>
+</main>
+<script src="chart.js"></script>
+<script>
+const CH = <?= json_encode($cfg['channels']) ?>;
+const TZ = <?= json_encode($cfg['tz']) ?>;
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const col = i => css('--c' + i);
+const fmt = (v, d = 0) => v == null ? '–' : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+const ymd = d => d.toLocaleDateString('en-CA', { timeZone: TZ });  // YYYY-MM-DD in device tz
+
+let view = 'day', sel = 0, cur = new Date(ymd(new Date()) + 'T12:00:00'), todayE = null;
+let powerChart, energyChart;
+
+Chart.defaults.color = css('--muted');
+Chart.defaults.borderColor = css('--line');
+Chart.defaults.font.family = 'system-ui, sans-serif';
+
+// ---------- live tiles ----------
+const tiles = document.getElementById('tiles');
+tiles.innerHTML = Object.entries(CH).map(([i, c]) => `
+	<div class="card tile" id="t${i}">
+		<div class="name"><i style="background:${col(i)}"></i>${c.name}</div>
+		<div class="pw">– W</div><div class="dir">&nbsp;</div>
+		<div class="meta">&nbsp;</div><div class="today">&nbsp;</div>
+	</div>`).join('');
+
+async function live() {
+	const dot = document.getElementById('dot');
+	try {
+		const r = await fetch('api.php?a=live'); if (!r.ok) throw 0;
+		const d = await r.json();
+		for (const [i, v] of Object.entries(d.channels)) {
+			const t = document.getElementById('t' + i), c = CH[i];
+			const p = v.power ?? 0, isImp = p >= 0;
+			t.querySelector('.pw').textContent = fmt(Math.abs(p)) + ' W';
+			t.querySelector('.pw').className = 'pw ' + (Math.abs(p) < 5 ? '' : isImp ? 'imp' : 'exp');
+			const dir = t.querySelector('.dir');
+			dir.textContent = Math.abs(p) < 5 ? 'Idle' : isImp ? c.imp : c.exp;
+			dir.className = 'dir ' + (Math.abs(p) < 5 ? '' : isImp ? 'imp' : 'exp');
+			t.querySelector('.meta').textContent = `${fmt(v.voltage, 1)} V · ${fmt(v.current, 2)} A · PF ${fmt(v.pf, 2)} · ${fmt(v.freq, 1)} Hz`;
+			if (todayE) t.querySelector('.today').innerHTML =
+				`Today: <span class="imp">${c.imp} ${fmt(todayE[i].imp_total, 2)}</span> · <span class="exp">${c.exp} ${fmt(todayE[i].exp_total, 2)}</span> kWh`;
+		}
+		dot.className = 'ok';
+		document.getElementById('upd').textContent = new Date(d.ts * 1000).toLocaleTimeString();
+	} catch { dot.className = 'err'; document.getElementById('upd').textContent = 'device offline'; }
+}
+
+// ---------- history ----------
+const chan = document.getElementById('chan');
+chan.innerHTML = Object.entries(CH).map(([i, c]) => `<button data-c="${i}" class="${i == sel ? 'on' : ''}">${c.name}</button>`).join('');
+chan.onclick = e => { const b = e.target.closest('button'); if (!b) return; sel = +b.dataset.c; [...chan.children].forEach(x => x.classList.toggle('on', x === b)); load(); };
+document.getElementById('view').onclick = e => {
+	const b = e.target.closest('button'); if (!b) return; view = b.dataset.v;
+	[...b.parentNode.children].forEach(x => x.classList.toggle('on', x === b)); load();
+};
+const step = n => {
+	if (view === 'day') cur.setDate(cur.getDate() + n);
+	else if (view === 'month') cur.setMonth(cur.getMonth() + n, 1);
+	else cur.setFullYear(cur.getFullYear() + n);
+	load();
+};
+document.getElementById('prev').onclick = () => step(-1);
+document.getElementById('next').onclick = () => step(1);
+
+function periodParam() {
+	const s = ymd(cur);
+	if (view === 'day') return ['date', s, cur.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })];
+	if (view === 'month') return ['month', s.slice(0, 7), cur.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })];
+	return ['year', s.slice(0, 4), s.slice(0, 4)];
+}
+
+async function load() {
+	const [k, v, label] = periodParam();
+	document.getElementById('period').textContent = label;
+	document.getElementById('powerCard').style.display = view === 'day' ? '' : 'none';
+	const err = document.getElementById('err'); err.textContent = '';
+	let d;
+	try {
+		const r = await fetch(`api.php?a=${view}&${k}=${v}`); d = await r.json();
+		if (!r.ok) throw new Error(d.error || r.status);
+	} catch (e) { err.textContent = 'Could not load data: ' + e.message; return; }
+
+	if (view === 'day') drawPower(d);
+	drawEnergy(d);
+	drawTotals(d);
+}
+
+function drawPower(d) {
+	const ds = Object.keys(CH).map(i => ({
+		label: CH[i].name, borderColor: col(i), backgroundColor: col(i), borderWidth: 1.5, pointRadius: 0,
+		data: (d.power[i] || []).map(r => ({ x: (r[0] - d.from) / 3600, y: r[1] })),
+		spanGaps: 180 / 3600
+	}));
+	const opt = {
+		responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
+		interaction: { mode: 'nearest', axis: 'x', intersect: false },
+		scales: {
+			x: { type: 'linear', min: 0, max: (d.to - d.from) / 3600, ticks: { stepSize: 3, callback: h => String(Math.floor(h)).padStart(2, '0') + ':00' } },
+			y: { title: { display: true, text: 'W  (− = export)' } }
+		},
+		plugins: {
+			legend: { labels: { boxWidth: 12 } },
+			tooltip: { callbacks: {
+				title: it => new Date((d.from + it[0].parsed.x * 3600) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: TZ }),
+				label: it => `${it.dataset.label}: ${fmt(it.parsed.y)} W` } }
+		}
+	};
+	if (powerChart) { powerChart.data.datasets = ds; powerChart.options = opt; powerChart.update(); }
+	else powerChart = new Chart(document.getElementById('power'), { type: 'line', data: { datasets: ds }, options: opt });
+}
+
+function drawEnergy(d) {
+	const e = d.energy[sel], c = CH[sel];
+	document.getElementById('energyTitle').textContent =
+		`${c.name} energy per ${view === 'day' ? 'hour' : view === 'month' ? 'day' : 'month'} (kWh)`;
+	const data = {
+		labels: d.labels,
+		datasets: [
+			{ label: c.imp, data: e.imp, backgroundColor: css('--imp'), borderRadius: 3, stack: 's' },
+			{ label: c.exp, data: e.exp.map(x => -x), backgroundColor: css('--exp'), borderRadius: 3, stack: 's' }
+		]
+	};
+	const opt = {
+		responsive: true, maintainAspectRatio: false, animation: false,
+		scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: v => fmt(Math.abs(v), 1) } } },
+		plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: it => `${it.dataset.label}: ${fmt(Math.abs(it.parsed.y), 2)} kWh` } } }
+	};
+	if (energyChart) { energyChart.data = data; energyChart.options = opt; energyChart.update(); }
+	else energyChart = new Chart(document.getElementById('energy'), { type: 'bar', data, options: opt });
+}
+
+function drawTotals(d) {
+	document.getElementById('totals').innerHTML =
+		'<tr><th>Channel</th><th>In (+)</th><th>Out (−)</th><th>Net</th></tr>' +
+		Object.entries(CH).map(([i, c]) => {
+			const e = d.energy[i];
+			return `<tr><td>${c.name}</td><td class="imp" title="${c.imp}">${fmt(e.imp_total, 2)}</td>
+				<td class="exp" title="${c.exp}">${fmt(e.exp_total, 2)}</td><td>${fmt(e.imp_total - e.exp_total, 2)}</td></tr>`;
+		}).join('');
+}
+
+async function today() {
+	try { const r = await fetch('api.php?a=day&date=' + ymd(new Date())); if (r.ok) todayE = (await r.json()).energy; } catch {}
+}
+
+today().then(live);
+load();
+setInterval(live, 2000);
+setInterval(() => { today(); if (view === 'day' && ymd(cur) === ymd(new Date())) load(); }, 60000);
+</script>
+</body>
+</html>
