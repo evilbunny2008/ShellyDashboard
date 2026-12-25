@@ -4,7 +4,7 @@
   "type": "tab",
   "label": "Shelly Logger",
   "disabled": false,
-  "info": "Shelly Pro 3EM -> MQTT energy counters + MariaDB minute log (shelly.em_minute)."
+  "info": "Shelly Pro 3EM -> MQTT 1 s readings and energy counters + MariaDB minute log (shelly.em_minute)."
  },
  {
   "id": "5e11ae1000000002",
@@ -121,7 +121,7 @@
   "type": "function",
   "z": "5e11ae1000000001",
   "name": "minute aggregate",
-  "func": "// Rolls the 1 s readings from shelly/fast/all into one row per channel per minute\n// and emits a single multi-row INSERT when the minute changes.\nconst rows = msg.payload;\nif (!Array.isArray(rows)) return null;\n\nconst now = Math.floor(Date.now() / 1000);\nconst minute = now - (now % 60);\nlet acc = context.get('acc');\nlet out = null;\n\nif (acc && acc.minute !== minute) {\n  const energy = flow.get('energy') || [];\n  const params = [], values = [];\n  for (const ch of Object.keys(acc.ch)) {\n    const a = acc.ch[ch];\n    if (!a.n) continue;\n    const e = energy[ch] || {};\n    values.push('(?,?,?,?,?,?,?,?,?,?,?,?,?)');\n    params.push(acc.minute, +ch, a.n,\n      a.p / a.n, a.pmin, a.pmax, a.s / a.n,\n      a.v / a.n, a.i / a.n, a.pf / a.n, a.f / a.n,\n      e.import_wh ?? null, e.export_wh ?? null);\n  }\n  if (values.length) {\n    out = {\n      topic: 'INSERT INTO em_minute (ts,ch,n,p_avg,p_min,p_max,s_avg,v_avg,i_avg,pf_avg,f_avg,e_imp,e_exp) VALUES '\n        + values.join(',')\n        + ' ON DUPLICATE KEY UPDATE n=VALUES(n),p_avg=VALUES(p_avg),p_min=VALUES(p_min),p_max=VALUES(p_max),'\n        + 's_avg=VALUES(s_avg),v_avg=VALUES(v_avg),i_avg=VALUES(i_avg),pf_avg=VALUES(pf_avg),f_avg=VALUES(f_avg),'\n        + 'e_imp=VALUES(e_imp),e_exp=VALUES(e_exp)',\n      payload: params\n    };\n    node.status({ text: new Date(acc.minute * 1000).toLocaleTimeString() + ' \u00b7 ' + values.length + ' rows' });\n  }\n  acc = null;\n}\n\nif (!acc) acc = { minute, ch: {} };\nfor (const r of rows) {\n  if (typeof r.power !== 'number' || !isFinite(r.power)) continue;\n  const a = acc.ch[r.channel] || (acc.ch[r.channel] = { n: 0, p: 0, pmin: Infinity, pmax: -Infinity, s: 0, v: 0, i: 0, pf: 0, f: 0 });\n  a.n++;\n  a.p += r.power; a.pmin = Math.min(a.pmin, r.power); a.pmax = Math.max(a.pmax, r.power);\n  a.s += r.apparent; a.v += r.voltage; a.i += r.current; a.pf += r.pf; a.f += r.freq;\n}\ncontext.set('acc', acc);\nreturn out;\n",
+  "func": "// Rolls the 1 s readings from shelly/fast/all into one row per channel per minute\n// and emits a single multi-row INSERT when the minute changes.\nconst rows = msg.payload;\nif (!Array.isArray(rows)) return null;\n\nconst now = Math.floor(Date.now() / 1000);\nconst minute = now - (now % 60);\nlet acc = context.get('acc');\nlet out = null;\n\nif (acc && acc.minute !== minute) {\n  const energy = flow.get('energy') || [];\n  const params = [], values = [];\n  for (const ch of Object.keys(acc.ch)) {\n    const a = acc.ch[ch];\n    if (!a.n) continue;\n    const e = energy[ch] || {};\n    values.push('(?,?,?,?,?,?,?,?,?,?,?,?,?)');\n    params.push(acc.minute, +ch, a.n,\n      a.p / a.n, a.pmin, a.pmax, a.s / a.n,\n      a.v / a.n, a.i / a.n, a.pf / a.n, a.f / a.n,\n      e.import_wh ?? null, e.export_wh ?? null);\n  }\n  if (values.length) {\n    out = {\n      topic: 'INSERT INTO em_minute (ts,ch,n,p_avg,p_min,p_max,s_avg,v_avg,i_avg,pf_avg,f_avg,e_imp,e_exp) VALUES '\n        + values.join(',')\n        + ' ON DUPLICATE KEY UPDATE n=VALUES(n),p_avg=VALUES(p_avg),p_min=VALUES(p_min),p_max=VALUES(p_max),'\n        + 's_avg=VALUES(s_avg),v_avg=VALUES(v_avg),i_avg=VALUES(i_avg),pf_avg=VALUES(pf_avg),f_avg=VALUES(f_avg),'\n        + 'e_imp=VALUES(e_imp),e_exp=VALUES(e_exp)',\n      payload: params\n    };\n    node.status({ text: new Date(acc.minute * 1000).toLocaleTimeString() + ' · ' + values.length + ' rows' });\n  }\n  acc = null;\n}\n\nif (!acc) acc = { minute, ch: {} };\nfor (const r of rows) {\n  if (typeof r.power !== 'number' || !isFinite(r.power)) continue;\n  const a = acc.ch[r.channel] || (acc.ch[r.channel] = { n: 0, p: 0, pmin: Infinity, pmax: -Infinity, s: 0, v: 0, i: 0, pf: 0, f: 0 });\n  a.n++;\n  a.p += r.power; a.pmin = Math.min(a.pmin, r.power); a.pmax = Math.max(a.pmax, r.power);\n  a.s += r.apparent; a.v += r.voltage; a.i += r.current; a.pf += r.pf; a.f += r.freq;\n}\ncontext.set('acc', acc);\nreturn out;\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -156,7 +156,7 @@
   "scope": null,
   "uncaught": false,
   "x": 120,
-  "y": 260,
+  "y": 440,
   "wires": [
    [
     "5e11ae100000000b"
@@ -177,7 +177,87 @@
   "statusVal": "",
   "statusType": "auto",
   "x": 320,
-  "y": 260,
+  "y": 440,
+  "wires": []
+ },
+ {
+  "id": "5e11ae100000000d",
+  "type": "comment",
+  "z": "5e11ae1000000001",
+  "name": "Power every 1 s (registers 2000-2059) -> MQTT shelly/fast/em1:N + shelly/fast/all",
+  "x": 330,
+  "y": 320,
+  "wires": []
+ },
+ {
+  "id": "5e11ae100000000e",
+  "type": "modbus-read",
+  "z": "5e11ae1000000001",
+  "name": "",
+  "topic": "",
+  "showStatusActivities": false,
+  "logIOActivities": false,
+  "showErrors": false,
+  "showWarnings": false,
+  "unitid": "",
+  "dataType": "InputRegister",
+  "adr": "2000",
+  "quantity": "60",
+  "rate": "1000",
+  "rateUnit": "ms",
+  "delayOnStart": false,
+  "enableDeformedMessages": false,
+  "startDelayTime": "",
+  "server": "943d950c38be6952",
+  "useIOFile": false,
+  "ioFile": "",
+  "useIOForPayload": false,
+  "emptyMsgOnFail": false,
+  "x": 140,
+  "y": 360,
+  "wires": [
+   [],
+   [
+    "5e11ae100000000f"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae100000000f",
+  "type": "function",
+  "z": "5e11ae1000000001",
+  "name": "parse modbus",
+  "func": "// Shelly Pro 3EM (monophase / em1) via Modbus FC4, address 2000, quantity 60\n// Wire to the Modbus-Read node's SECOND output (msg.payload.buffer)\n\nconst WORD_SWAP = true;   // Shelly sends 32-bit values low word first\n\nconst buf = msg.payload.buffer;          // 60 registers = 120 bytes\n\nconst f = (reg) => {\n  const o = reg * 2;\n  if (!WORD_SWAP) return buf.readFloatBE(o);\n  const b = Buffer.from([buf[o + 2], buf[o + 3], buf[o], buf[o + 1]]);\n  return b.readFloatBE(0);\n};\n\nconst u32 = (reg) => WORD_SWAP\n  ? ((buf.readUInt16BE(reg * 2 + 2) << 16) | buf.readUInt16BE(reg * 2)) >>> 0\n  : buf.readUInt32BE(reg * 2);\n\nconst out = [];\nfor (let i = 0; i < 3; i++) {\n  const b = i * 20;                      // em1:N block starts every 20 registers\n  out.push({\n    channel:  i,\n    ts:       u32(b),\n    voltage:  f(b + 3),\n    current:  f(b + 5),\n    power:    f(b + 7),\n    apparent: f(b + 9),\n    pf:       f(b + 11),\n    freq:     f(b + 16),\n  });\n}\n\n// Skip duplicate readings: only pass on when the meter's timestamp changed\nconst last = context.get('lastTs');\nif (last === out[0].ts) return null;\ncontext.set('lastTs', out[0].ts);\n\n// One message per channel → shelly/fast/em1:0, em1:1, em1:2, plus all three together\nconst perChannel = out.map(ch => ({\n  topic: `shelly/fast/em1:${ch.channel}`,\n  payload: ch\n}));\n\nreturn [[ ...perChannel, { topic: 'shelly/fast/all', payload: out } ]];",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 340,
+  "y": 360,
+  "wires": [
+   [
+    "5e11ae1000000010"
+   ]
+  ]
+ },
+ {
+  "id": "5e11ae1000000010",
+  "type": "mqtt out",
+  "z": "5e11ae1000000001",
+  "name": "",
+  "topic": "",
+  "qos": "0",
+  "retain": "false",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "dae83621f653a9b6",
+  "x": 530,
+  "y": 360,
   "wires": []
  },
  {
