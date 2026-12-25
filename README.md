@@ -72,13 +72,19 @@ This creates the `shelly` database, the `em_minute` table and a `shelly` user wi
 4. Open the **shelly db** config node and enter the DB user and password from `config.php`.
 5. Deploy.
 
-The logger builds its minute rows from 1-second readings on the MQTT topic `shelly/fast/all`, so you need a flow that publishes them. Have it poll input registers 2000–2059 (FC4) and publish a JSON array with one object per channel:
+The tab has three parts, all reading the meter over the same Modbus client:
 
-```json
-[{"channel":0,"voltage":244.8,"current":12.67,"power":-3041.5,"apparent":3105.2,"pf":0.98,"freq":50.0}, …]
-```
+- **Power poller.** Reads input registers 2000–2059 (FC4) every second and publishes one JSON object per channel on `shelly/fast/em1:N`, plus all three as an array on `shelly/fast/all`:
 
-The energy counters are read by the logger flow itself.
+  ```json
+  [{"channel":0,"ts":1764400000,"voltage":244.8,"current":12.67,"power":-3041.5,"apparent":3105.2,"pf":0.98,"freq":50.0}, …]
+  ```
+
+  Readings are only passed on when the meter's own timestamp changes, so a missed or repeated poll doesn't double-count.
+- **Energy counters.** Reads registers 2300–2359 every 10 seconds and publishes the import/export Wh counters (retained) on `shelly/energy/em1:N`.
+- **Minute logger.** Rolls the 1-second readings from `shelly/fast/all` into one `em_minute` row per channel per minute (average, min and max power, plus the latest counters).
+
+If you already poll the meter elsewhere and publish `shelly/fast/all` in the same shape, delete the poller nodes.
 
 ### 5. Add a login
 
@@ -164,7 +170,7 @@ Positive power increments the meter's **import** counter (`total_act_energy`); n
 
 | Topic | Payload |
 |---|---|
-| `shelly/fast/em1:N`, `shelly/fast/all` | 1 s readings (from your poller flow) |
+| `shelly/fast/em1:N`, `shelly/fast/all` | 1 s readings (from the poller in the flow) |
 | `shelly/energy/em1:N` (retained, every 10 s) | `{"channel":0,"import_wh":134578.23,"export_wh":106405.81}` |
 
 ### Database
@@ -203,7 +209,7 @@ All endpoints need a signed-in session and return JSON (`401` otherwise).
 | `config.php.sample` | Configuration template (`config.php` is gitignored) |
 | `chart.js` | Bundled [Chart.js](https://www.chartjs.org) 4.5.1 (MIT) |
 | `setup/schema.sql`, `setup/install-db.sh` | Database schema and installer |
-| `setup/node-red-shelly-logger.json` | Node-RED logger flow |
+| `setup/node-red-shelly-logger.json` | Node-RED flow: 1 s poller, energy counters and minute logger |
 | `setup/passwd.php` | User management (CLI only) |
 
 `setup/` holds no secrets, but you can block it from the web, e.g. in nginx: `location ^~ /setup/ { deny all; }`.
