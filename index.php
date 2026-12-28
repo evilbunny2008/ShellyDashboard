@@ -211,6 +211,7 @@ function drawEnergy(d) {
 	};
 	const opt = {
 		responsive: true, maintainAspectRatio: false, animation: false,
+		interaction: { mode: 'index', intersect: false },
 		scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: v => fmt(Math.abs(v), 1) } } },
 		plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: it => `${it.dataset.label}: ${fmt(Math.abs(it.parsed.y), 2)} kWh` } } }
 	};
