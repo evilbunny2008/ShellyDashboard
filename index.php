@@ -88,6 +88,7 @@ const TZ = <?= json_encode($cfg['tz']) ?>;
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const col = i => css('--c' + i);
 const fmt = (v, d = 0) => v == null ? '–' : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+const kw = w => w == null ? '– W' : Math.abs(w) >= 1000 ? fmt(Math.abs(w) / 1000, 2) + ' kW' : fmt(Math.abs(w)) + ' W';   // as on the FoxESS dashboard
 // all API calls go through here; an expired login bounces to the sign-in page
 async function api(q) {
 	const r = await fetch('api.php?' + q);
@@ -120,7 +121,7 @@ async function live() {
 		for (const [i, v] of Object.entries(d.channels)) {
 			const t = document.getElementById('t' + i), c = CH[i];
 			const p = v.power ?? 0, isImp = p >= 0;
-			t.querySelector('.pw').textContent = fmt(Math.abs(p)) + ' W';
+			t.querySelector('.pw').textContent = kw(p);
 			t.querySelector('.pw').className = 'pw ' + (Math.abs(p) < 5 ? '' : isImp ? 'imp' : 'exp');
 			const dir = t.querySelector('.dir');
 			dir.textContent = Math.abs(p) < 5 ? 'Idle' : isImp ? c.imp : c.exp;
