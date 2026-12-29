@@ -10,12 +10,16 @@ return [
 	'device' => 'http://192.168.0.100',   // Shelly Pro 3EM local RPC (live view only)
 	'tz'     => 'Australia/Sydney',
 	'secret' => '',                    // REQUIRED for login: generate with  openssl rand -hex 32
+	// Free grid import windows, local time, [start, end) as 'HH:MM' (end may be '24:00').
+	// Import inside them is shown apart from the rest. Empty = off.
+	'free_import' => [],               // e.g. [['11:00', '14:00']]
 	// One entry per meter channel em1:0..2 (device profile must be "monophase").
+	// 'grid' => true marks a channel on the incoming mains: its import is labelled free / paid.
 	// Sign convention: positive power = "imp" counter, negative power = "exp" counter.
 
 	// Example 1 — single-phase supply, three circuits (CTs on mains, battery and solar)
 	'channels' => [
-		0 => ['name' => 'Mains',   'imp' => 'Grid import', 'exp' => 'Grid export'],
+		0 => ['name' => 'Mains',   'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
 		1 => ['name' => 'Battery', 'imp' => 'Charged',     'exp' => 'Discharged'],
 		2 => ['name' => 'Solar',   'imp' => 'Consumed',    'exp' => 'Produced'],
 	],
@@ -23,8 +27,8 @@ return [
 	// Example 2 — three-phase supply, one CT per phase on the incoming mains.
 	// Wire phase A/B/C voltage to terminals A/B/C; channel N uses its own phase voltage.
 	// 'channels' => [
-	// 	0 => ['name' => 'Phase L1', 'imp' => 'Grid import', 'exp' => 'Grid export'],
-	// 	1 => ['name' => 'Phase L2', 'imp' => 'Grid import', 'exp' => 'Grid export'],
-	// 	2 => ['name' => 'Phase L3', 'imp' => 'Grid import', 'exp' => 'Grid export'],
+	// 	0 => ['name' => 'Phase L1', 'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
+	// 	1 => ['name' => 'Phase L2', 'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
+	// 	2 => ['name' => 'Phase L3', 'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
 	// ],
 ];

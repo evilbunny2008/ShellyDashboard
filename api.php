@@ -4,6 +4,8 @@
 //   ?a=day&date=YYYY-MM-DD          minute power curve + hourly energy for one local day
 //   ?a=month&month=YYYY-MM          daily energy for one month
 //   ?a=year&year=YYYY               monthly energy for one year
+// With 'free_import' set in config.php, each channel also has imp_free: the part of imp that
+// fell inside the free windows. imp itself is always the whole import.
 require __DIR__ . '/auth.php';
 require_login(true);
 
@@ -58,16 +60,79 @@ function energy(PDO $pdo, int $from, int $to, string $bucketFmt): array
 	return $res;
 }
 
-function buckets(array $energy, array $labels, array $channels): array
+// Free-import windows ('free_import' in config.php, local "HH:MM" pairs) as epoch ranges
+// [a, b) for every local day overlapping $from..$to. Built per day, so DST shifts are handled.
+function freeWindows(array $cfg, DateTimeZone $tz, int $from, int $to): array
+{
+	$out = [];
+	if (empty($cfg['free_import'])) return $out;
+	$day = (new DateTimeImmutable("@$from"))->setTimezone($tz)->setTime(0, 0);
+	for (; $day->getTimestamp() < $to; $day = $day->modify('+1 day')) {
+		foreach ($cfg['free_import'] as [$s, $e]) {
+			[$sh, $sm] = array_map('intval', explode(':', $s));
+			[$eh, $em] = array_map('intval', explode(':', $e));
+			$a = max($from, $day->setTime($sh, $sm)->getTimestamp());
+			$b = min($to, $eh === 24 ? $day->modify('+1 day')->getTimestamp() : $day->setTime($eh, $em)->getTimestamp());
+			if ($b > $a) $out[] = [$a, $b];
+		}
+	}
+	return $out;
+}
+
+// Adds 'imp_free' (Wh): the part of each channel's import that fell inside the free windows.
+// Uses the counters at the end of the minute before each boundary, so it is exact to the minute.
+function addFree(PDO $pdo, array $energy, array $windows, string $bucketFmt): array
+{
+	if (!$windows) return $energy;
+	// skip windows with no data at all (before logging began, or still to come)
+	[$lo, $hi] = $pdo->query('SELECT MIN(ts), MAX(ts) FROM em_minute')->fetch(PDO::FETCH_NUM);
+	$pieces = [];   // [start, end), cut at each hour for hourly buckets
+	foreach ($windows as [$a, $b]) {
+		if ($lo === null || $b <= $lo || $a > $hi) continue;
+		if (str_contains($bucketFmt, 'H')) {
+			for ($t = intdiv($a, 3600) * 3600 + 3600; $t < $b; $t += 3600) { $pieces[] = [$a, $t]; $a = $t; }
+		}
+		$pieces[] = [$a, $b];
+	}
+	$at = [];       // [ch][boundary] => counter; normally every minute has a row, so one query gets them all
+	foreach (array_chunk(array_values(array_unique(array_merge([], ...$pieces))), 1000) as $ts) {
+		$q = $pdo->prepare('SELECT ts, ch, e_imp FROM em_minute WHERE e_imp IS NOT NULL AND ts IN (' . implode(',', array_fill(0, count($ts), '?')) . ')');
+		$q->execute(array_map(fn($t) => $t - 60, $ts));
+		foreach ($q as $r) $at[(int)$r['ch']][$r['ts'] + 60] = (float)$r['e_imp'];
+	}
+	// a boundary in a gap uses the last counter before it, as energy() does
+	$st = $pdo->prepare('SELECT e_imp FROM em_minute WHERE ch = ? AND ts < ? AND ts >= ? AND e_imp IS NOT NULL ORDER BY ts DESC LIMIT 1');
+	$c = function (int $ch, int $t) use ($st, &$at) {
+		if (!array_key_exists($t, $at[$ch] ?? [])) {
+			$st->execute([$ch, $t, $t - 172800]);
+			$v = $st->fetchColumn();
+			$at[$ch][$t] = $v === false ? null : (float)$v;
+		}
+		return $at[$ch][$t];
+	};
+	foreach (array_keys($energy) as $ch) {
+		foreach ($pieces as [$a, $b]) {
+			$l = date($bucketFmt, $a);
+			$ca = $c($ch, $a); $cb = $c($ch, $b);
+			if ($ca === null || $cb === null || !isset($energy[$ch][$l])) continue;
+			$energy[$ch][$l]['imp_free'] = min($energy[$ch][$l]['imp'], ($energy[$ch][$l]['imp_free'] ?? 0) + max(0, $cb - $ca));
+		}
+	}
+	return $energy;
+}
+
+function buckets(array $energy, array $labels, array $channels, bool $free): array
 {
 	$out = [];
 	foreach ($channels as $ch => $_) {
-		$imp = $exp = [];
+		$imp = $exp = $fr = [];
 		foreach ($labels as $l) {
 			$imp[] = round(($energy[$ch][$l]['imp'] ?? 0) / 1000, 3);
 			$exp[] = round(($energy[$ch][$l]['exp'] ?? 0) / 1000, 3);
+			$fr[]  = round(($energy[$ch][$l]['imp_free'] ?? 0) / 1000, 3);
 		}
 		$out[$ch] = ['imp' => $imp, 'exp' => $exp, 'imp_total' => round(array_sum($imp), 2), 'exp_total' => round(array_sum($exp), 2)];
+		if ($free) $out[$ch] += ['imp_free' => $fr, 'imp_free_total' => round(array_sum($fr), 2)];
 	}
 	return $out;
 }
@@ -100,16 +165,17 @@ try {
 		$to   = $d->modify('+1 day')->getTimestamp();   // DST-safe (23/25 h days)
 		$pdo  = db($cfg);
 
-		$st = $pdo->prepare('SELECT ts, ch, p_avg, p_min, p_max FROM em_minute WHERE ts >= ? AND ts < ? ORDER BY ts');
+		$st = $pdo->prepare('SELECT ts, ch, p_avg, p_min, p_max, v_avg FROM em_minute WHERE ts >= ? AND ts < ? ORDER BY ts');
 		$st->execute([$from, $to]);
 		$power = [];
 		foreach ($st as $r) {
-			$power[(int)$r['ch']][] = [(int)$r['ts'], round($r['p_avg'], 1), round($r['p_min'], 1), round($r['p_max'], 1)];
+			$power[(int)$r['ch']][] = [(int)$r['ts'], round($r['p_avg'], 1), round($r['p_min'], 1), round($r['p_max'], 1),
+				$r['v_avg'] === null ? null : round($r['v_avg'], 1)];
 		}
 		$labels = [];
 		for ($t = $from; $t < $to; $t += 3600) $labels[] = date('Y-m-d H', $t);
 		$labels = array_values(array_unique($labels));   // DST fall-back repeats an hour
-		$e = buckets(energy($pdo, $from, $to, 'Y-m-d H'), $labels, $cfg['channels']);
+		$e = buckets(addFree($pdo, energy($pdo, $from, $to, 'Y-m-d H'), freeWindows($cfg, $tz, $from, $to), 'Y-m-d H'), $labels, $cfg['channels'], !empty($cfg['free_import']));
 		out(['date' => $d->format('Y-m-d'), 'from' => $from, 'to' => $to,
 			'labels' => array_map(fn($l) => substr($l, 11) . ':00', $labels), 'energy' => $e, 'power' => $power]);
 
@@ -119,7 +185,8 @@ try {
 		$to   = $d->modify('+1 month')->getTimestamp();
 		$labels = [];
 		for ($x = $d; $x->getTimestamp() < $to; $x = $x->modify('+1 day')) $labels[] = $x->format('Y-m-d');
-		$e = buckets(energy(db($cfg), $from, $to, 'Y-m-d'), $labels, $cfg['channels']);
+		$pdo = db($cfg);
+		$e = buckets(addFree($pdo, energy($pdo, $from, $to, 'Y-m-d'), freeWindows($cfg, $tz, $from, $to), 'Y-m-d'), $labels, $cfg['channels'], !empty($cfg['free_import']));
 		out(['month' => $d->format('Y-m'), 'labels' => array_map(fn($l) => (int)substr($l, 8), $labels), 'energy' => $e]);
 
 	case 'year':
@@ -129,7 +196,8 @@ try {
 		$to   = $d->modify('+1 year')->getTimestamp();
 		$labels = [];
 		for ($m = 1; $m <= 12; $m++) $labels[] = sprintf('%04d-%02d', $y, $m);
-		$e = buckets(energy(db($cfg), $from, $to, 'Y-m'), $labels, $cfg['channels']);
+		$pdo = db($cfg);
+		$e = buckets(addFree($pdo, energy($pdo, $from, $to, 'Y-m'), freeWindows($cfg, $tz, $from, $to), 'Y-m'), $labels, $cfg['channels'], !empty($cfg['free_import']));
 		out(['year' => $y, 'labels' => ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'], 'energy' => $e]);
 
 	case 'config':

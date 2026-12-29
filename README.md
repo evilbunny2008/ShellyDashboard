@@ -3,7 +3,7 @@
 A self-hosted replacement for the Shelly Cloud energy views, for the **Shelly Pro 3EM** on a single-phase or three-phase supply. Readings are polled locally over Modbus TCP by Node-RED, logged to MariaDB once a minute, and shown on a small PHP dashboard. Nothing leaves your network.
 
 - **Live view.** Power, voltage, current, power factor and frequency per channel, refreshed every 2 seconds straight from the meter, plus today's energy in and out.
-- **History.** Day view with a 1-minute power curve and hourly energy. Month and year views with daily and monthly energy bars and per-channel totals.
+- **History.** Day view with 1-minute power and voltage curves and hourly energy. Month and year views with daily and monthly energy bars and per-channel totals.
 - **Exact energy totals.** The meter's own lifetime Wh counters are stored with every row, so totals for any period are counter differences. Gaps, restarts and database outages don't lose energy; it shows up in the next logged hour.
 - **Login.** Username/password sign-in with bcrypt hashes, HMAC-signed cookies and brute-force throttling.
 - **MQTT.** Energy counters are also published as retained messages for Home Assistant or anything else on your broker.
@@ -54,7 +54,8 @@ Edit `config.php`:
 | `device` | Base URL of the meter, e.g. `http://192.168.0.100`. Used by the live view. |
 | `tz` | Time zone for day, month and year boundaries, e.g. `Australia/Sydney`. |
 | `secret` | **Required.** At least 32 random characters; signs login cookies. Changing it logs everyone out. |
-| `channels` | Name and in/out labels for `em1:0`–`em1:2` (see [Example layouts](#example-layouts)). |
+| `channels` | Name and in/out labels for `em1:0`–`em1:2` (see [Example layouts](#example-layouts)). `'grid' => true` marks a channel on the incoming mains, so its import is labelled free / paid. |
+| `free_import` | Free grid import windows in local time, e.g. `[['11:00', '14:00']]`. Import inside them is shown apart from the rest in the energy chart, tiles and totals. Empty (the default) turns it off. |
 
 ### 3. Create the database
 
@@ -124,7 +125,7 @@ Bridge the A, B and C voltage terminals to the one phase, and put a CT on each c
 
 ```php
 'channels' => [
-	0 => ['name' => 'Mains',   'imp' => 'Grid import', 'exp' => 'Grid export'],
+	0 => ['name' => 'Mains',   'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
 	1 => ['name' => 'Battery', 'imp' => 'Charged',     'exp' => 'Discharged'],
 	2 => ['name' => 'Solar',   'imp' => 'Consumed',    'exp' => 'Produced'],
 ],
@@ -136,9 +137,9 @@ Connect phases L1, L2 and L3 to voltage terminals A, B and C, and put CT 1, 2 an
 
 ```php
 'channels' => [
-	0 => ['name' => 'Phase L1', 'imp' => 'Grid import', 'exp' => 'Grid export'],
-	1 => ['name' => 'Phase L2', 'imp' => 'Grid import', 'exp' => 'Grid export'],
-	2 => ['name' => 'Phase L3', 'imp' => 'Grid import', 'exp' => 'Grid export'],
+	0 => ['name' => 'Phase L1', 'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
+	1 => ['name' => 'Phase L2', 'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
+	2 => ['name' => 'Phase L3', 'imp' => 'Grid import', 'exp' => 'Grid export', 'grid' => true],
 ],
 ```
 
@@ -195,7 +196,7 @@ All endpoints need a signed-in session and return JSON (`401` otherwise).
 | Request | Returns |
 |---|---|
 | `api.php?a=live` | Current readings and counters from the meter |
-| `api.php?a=day&date=YYYY-MM-DD` | Minute power curve and hourly energy |
+| `api.php?a=day&date=YYYY-MM-DD` | Minute power and voltage curves and hourly energy |
 | `api.php?a=month&month=YYYY-MM` | Daily energy |
 | `api.php?a=year&year=YYYY` | Monthly energy |
 
