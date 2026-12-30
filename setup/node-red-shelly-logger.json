@@ -117,11 +117,35 @@
   ]
  },
  {
+  "id": "5e11ae10000000f1",
+  "type": "inject",
+  "z": "5e11ae1000000001",
+  "name": "every 10 s",
+  "props": [
+   {
+    "p": "topic",
+    "vt": "str"
+   }
+  ],
+  "repeat": "10",
+  "crontab": "",
+  "once": false,
+  "onceDelay": 0.1,
+  "topic": "tick",
+  "x": 110,
+  "y": 240,
+  "wires": [
+   [
+    "5e11ae1000000008"
+   ]
+  ]
+ },
+ {
   "id": "5e11ae1000000008",
   "type": "function",
   "z": "5e11ae1000000001",
   "name": "minute aggregate",
-  "func": "// Rolls the 1 s readings from shelly/fast/all into one row per channel per minute\n// and emits a single multi-row INSERT when the minute changes.\nconst rows = msg.payload;\nif (!Array.isArray(rows)) return null;\n\nconst now = Math.floor(Date.now() / 1000);\nconst minute = now - (now % 60);\nlet acc = context.get('acc');\nlet out = null;\n\nif (acc && acc.minute !== minute) {\n  const energy = flow.get('energy') || [];\n  const params = [], values = [];\n  for (const ch of Object.keys(acc.ch)) {\n    const a = acc.ch[ch];\n    if (!a.n) continue;\n    const e = energy[ch] || {};\n    values.push('(?,?,?,?,?,?,?,?,?,?,?,?,?)');\n    params.push(acc.minute, +ch, a.n,\n      a.p / a.n, a.pmin, a.pmax, a.s / a.n,\n      a.v / a.n, a.i / a.n, a.pf / a.n, a.f / a.n,\n      e.import_wh ?? null, e.export_wh ?? null);\n  }\n  if (values.length) {\n    out = {\n      topic: 'INSERT INTO em_minute (ts,ch,n,p_avg,p_min,p_max,s_avg,v_avg,i_avg,pf_avg,f_avg,e_imp,e_exp) VALUES '\n        + values.join(',')\n        + ' ON DUPLICATE KEY UPDATE n=VALUES(n),p_avg=VALUES(p_avg),p_min=VALUES(p_min),p_max=VALUES(p_max),'\n        + 's_avg=VALUES(s_avg),v_avg=VALUES(v_avg),i_avg=VALUES(i_avg),pf_avg=VALUES(pf_avg),f_avg=VALUES(f_avg),'\n        + 'e_imp=VALUES(e_imp),e_exp=VALUES(e_exp)',\n      payload: params\n    };\n    node.status({ text: new Date(acc.minute * 1000).toLocaleTimeString() + ' · ' + values.length + ' rows' });\n  }\n  acc = null;\n}\n\nif (!acc) acc = { minute, ch: {} };\nfor (const r of rows) {\n  if (typeof r.power !== 'number' || !isFinite(r.power)) continue;\n  const a = acc.ch[r.channel] || (acc.ch[r.channel] = { n: 0, p: 0, pmin: Infinity, pmax: -Infinity, s: 0, v: 0, i: 0, pf: 0, f: 0 });\n  a.n++;\n  a.p += r.power; a.pmin = Math.min(a.pmin, r.power); a.pmax = Math.max(a.pmax, r.power);\n  a.s += r.apparent; a.v += r.voltage; a.i += r.current; a.pf += r.pf; a.f += r.freq;\n}\ncontext.set('acc', acc);\nreturn out;\n",
+  "func": "// Rolls the 1 s readings from shelly/fast/all into one row per channel per minute\n// and emits a single multi-row INSERT when the minute changes. The latest reading goes\n// to em_live at most every 2 s.\n// A minute with no readings repeats the last logged minute, marked n = 0, for up to 15 minutes.\n// The 10 s tick drives this while nothing is coming in. INSERT IGNORE: a real row always wins.\nconst CARRY = 15 * 60;\nconst tick = msg.topic === 'tick';\nconst rows = msg.payload;\nif (!tick && !Array.isArray(rows)) return null;\n\nconst now = Math.floor(Date.now() / 1000);\nconst minute = now - (now % 60);\nlet acc = context.get('acc');\nconst out = [];\nconst COLS = 'ts,ch,n,p_avg,p_min,p_max,s_avg,v_avg,i_avg,pf_avg,f_avg,e_imp,e_exp';\n\nif (acc && acc.minute !== minute) {\n  const energy = flow.get('energy') || [];\n  const params = [], values = [], last = [];\n  for (const ch of Object.keys(acc.ch)) {\n    const a = acc.ch[ch];\n    if (!a.n) continue;\n    const e = energy[ch] || {};\n    values.push('(?,?,?,?,?,?,?,?,?,?,?,?,?)');\n    const row = [+ch, a.n,\n      a.p / a.n, a.pmin, a.pmax, a.s / a.n,\n      a.v / a.n, a.i / a.n, a.pf / a.n, a.f / a.n,\n      e.import_wh ?? null, e.export_wh ?? null];\n    params.push(acc.minute, ...row);\n    last.push([row[0], 0, row[2], row[2], row[2], ...row.slice(5)]);\n  }\n  if (values.length) {\n    out.push({\n      topic: `INSERT INTO em_minute (${COLS}) VALUES `\n        + values.join(',')\n        + ' ON DUPLICATE KEY UPDATE n=VALUES(n),p_avg=VALUES(p_avg),p_min=VALUES(p_min),p_max=VALUES(p_max),'\n        + 's_avg=VALUES(s_avg),v_avg=VALUES(v_avg),i_avg=VALUES(i_avg),pf_avg=VALUES(pf_avg),f_avg=VALUES(f_avg),'\n        + 'e_imp=VALUES(e_imp),e_exp=VALUES(e_exp)',\n      payload: params\n    });\n    context.set('last', { minute: acc.minute, done: acc.minute, rows: last });\n    node.status({ text: new Date(acc.minute * 1000).toLocaleTimeString() + ' · ' + values.length + ' rows' });\n  }\n  acc = null;\n}\n\nconst last = context.get('last');\nif (last) {\n  for (let m = last.done + 60; m < minute && m <= last.minute + CARRY; m += 60) {\n    out.push({\n      topic: `INSERT IGNORE INTO em_minute (${COLS}) VALUES ` + last.rows.map(() => '(?,?,?,?,?,?,?,?,?,?,?,?,?)').join(','),\n      payload: last.rows.flatMap(r => [m, ...r])\n    });\n    last.done = m;\n    node.status({ fill: 'yellow', text: new Date(m * 1000).toLocaleTimeString() + ' · no readings, repeated' });\n  }\n  context.set('last', last);\n}\nif (tick) { context.set('acc', acc); return [out]; }\n\nif (!acc) acc = { minute, ch: {} };\nfor (const r of rows) {\n  if (typeof r.power !== 'number' || !isFinite(r.power)) continue;\n  const a = acc.ch[r.channel] || (acc.ch[r.channel] = { n: 0, p: 0, pmin: Infinity, pmax: -Infinity, s: 0, v: 0, i: 0, pf: 0, f: 0 });\n  a.n++;\n  a.p += r.power; a.pmin = Math.min(a.pmin, r.power); a.pmax = Math.max(a.pmax, r.power);\n  a.s += r.apparent; a.v += r.voltage; a.i += r.current; a.pf += r.pf; a.f += r.freq;\n}\ncontext.set('acc', acc);\n\nlet live = null;\nif (now - (context.get('liveTs') || 0) >= 2) {\n  const energy = flow.get('energy') || [];\n  const num = v => (typeof v === 'number' && isFinite(v)) ? v : null;\n  const data = {};\n  for (const r of rows) {\n    const e = energy[r.channel] || {};\n    data[r.channel] = { power: num(r.power), apparent: num(r.apparent), voltage: num(r.voltage), current: num(r.current),\n      pf: num(r.pf), freq: num(r.freq), imp_wh: e.import_wh ?? null, exp_wh: e.export_wh ?? null };\n  }\n  if (Object.values(data).some(c => c.power !== null)) {\n    context.set('liveTs', now);\n    live = {\n      topic: 'INSERT INTO em_live (id,ts,data) VALUES (1,?,?) ON DUPLICATE KEY UPDATE ts=VALUES(ts),data=VALUES(data)',\n      payload: [now, JSON.stringify(data)]\n    };\n  }\n}\nreturn [live ? [...out, live] : out];\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -141,7 +165,7 @@
   "type": "mysql",
   "z": "5e11ae1000000001",
   "mydb": "5e11ae100000000c",
-  "name": "em_minute",
+  "name": "em_minute / em_live",
   "x": 540,
   "y": 200,
   "wires": [

@@ -48,6 +48,7 @@ header form { margin: 0; }
 .sums span { display: block; color: var(--muted); font-size: 13px; }
 .sums b { font-size: 20px; font-weight: 650; }
 .sums i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
+.sums .br { grid-column: 1 / -1; margin-top: -10px; }   /* starts a new row; the margin cancels its extra gap */
 .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--card); }
 .seg button { border: 0; background: none; color: var(--text); padding: 7px 12px; font: inherit; cursor: pointer; }
@@ -88,6 +89,7 @@ header form { margin: 0; }
 const CH = <?= json_encode($cfg['channels']) ?>;
 const TZ = <?= json_encode($cfg['tz']) ?>;
 const FREE = <?= json_encode(!empty($cfg['free_import'])) ?>;   // free grid import windows are configured
+const FEE = <?= json_encode(!empty($cfg['daily_fee'])) ?>, REBATE = <?= json_encode(!empty($cfg['daily_rebate'])) ?>, CREDIT = <?= json_encode(!empty($cfg['import_credit'])) ?>;   // fixed daily charges are configured
 // what import outside / inside those windows is called: only the grid's is paid for
 const REST = c => c.grid ? 'paid' : 'other times', INFREE = c => c.grid ? 'free' : 'free period';
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -100,6 +102,12 @@ const w1 = x => {
 };
 const kw = w => w == null ? '– W' : Math.abs(w) >= 1000 ? fmt(Math.abs(w) / 1000, 2) + ' kW' : w1(Math.abs(w)) + ' W';   // as on the FoxESS dashboard
 const kwh = e => e == null ? '–' : Math.abs(e) < 0.9995 ? w1(e * 1000) + ' Wh' : fmt(e, 2) + ' kWh';   // energy given in kWh
+// Lines are joined across up to 15 missing minutes, dotted where readings are missing; longer gaps stay blank.
+// (Chart.js ignores the spanGaps limit once segments are styled, so the long ones are drawn clear.)
+const JOIN_MAX = 16.5 / 60;   // hours between readings
+const hop = c => c.p1.parsed.x - c.p0.parsed.x, clear = c => hop(c) > JOIN_MAX ? 'transparent' : undefined;
+const JOIN = { spanGaps: JOIN_MAX, segment: { borderDash: c => hop(c) > 1.5 / 60 ? [2, 3] : undefined, borderColor: clear, backgroundColor: clear } };
+const money = d => Math.abs(d) < 0.995 ? Number(d * 100).toLocaleString(undefined, { maximumFractionDigits: 1 }) + 'c' : '$' + fmt(d, 2);   // given in dollars
 // all API calls go through here; an expired login bounces to the sign-in page
 async function api(q) {
 	const r = await fetch('api.php?' + q);
@@ -139,7 +147,7 @@ async function live() {
 			dir.className = 'dir ' + (Math.abs(p) < 5 ? '' : isImp ? 'imp' : 'exp');
 			t.querySelector('.meta').textContent = `${fmt(v.voltage, 1)} V · ${fmt(v.current, 2)} A · PF ${fmt(v.pf, 2)} · ${fmt(v.freq, 1)} Hz`;
 			if (todayE) t.querySelector('.today').innerHTML =
-				`Today: <span class="imp">${c.imp} ${fmt(todayE[i].imp_total, 2)}</span> ${FREE && todayE[i].imp_free_total >= 0.005 ? `(${fmt(todayE[i].imp_free_total, 2)} ${INFREE(c)}) ` : ''}· <span class="exp">${c.exp} ${fmt(todayE[i].exp_total, 2)}</span> kWh`;
+				`Today: <span class="imp">${c.imp} ${fmt(todayE[i].imp_total, 2)}</span> ${FREE && todayE[i].imp_free_total >= 0.005 ? `(${fmt(todayE[i].imp_free_total, 2)} ${INFREE(c)}) ` : ''}· <span class="exp">${c.exp} ${fmt(todayE[i].exp_total, 2)}</span> kWh${todayE[i].cost ? ` · cost ${money(todayE[i].cost_total)}` : ''}${todayE[i].earn ? ` · earned ${money(todayE[i].earn_total)}` : ''}`;
 		}
 		dot.className = 'ok';
 		document.getElementById('upd').textContent = new Date(d.ts * 1000).toLocaleTimeString();
@@ -186,17 +194,27 @@ async function load() {
 	drawTotals(d);
 }
 
+// every third hour by the clock, so the labels stay right on days when daylight saving starts or ends
+function hourTicks(d) {
+	const out = [];
+	for (let x = 0; x * 3600 < d.to - d.from; x++) {
+		const h = Number(new Date((d.from + x * 3600) * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: TZ }).slice(0, 2));
+		if (h % 3 === 0) out.push({ value: x, at: String(h).padStart(2, '0') + ':00' });
+	}
+	return [...out, { value: (d.to - d.from) / 3600, at: '24:00' }];
+}
+
 function drawPower(d) {
 	const ds = Object.keys(CH).map(i => ({
 		label: CH[i].name, borderColor: col(i), backgroundColor: col(i), borderWidth: 1.5, pointRadius: 0,
 		data: (d.power[i] || []).map(r => ({ x: (r[0] - d.from) / 3600, y: r[1] })),
-		spanGaps: 180 / 3600
+		...JOIN
 	}));
 	const opt = {
 		responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
 		interaction: { mode: 'nearest', axis: 'x', intersect: false },
 		scales: {
-			x: { type: 'linear', min: 0, max: (d.to - d.from) / 3600, ticks: { stepSize: 3, callback: h => String(Math.floor(h)).padStart(2, '0') + ':00' } },
+			x: { type: 'linear', min: 0, max: (d.to - d.from) / 3600, afterBuildTicks: ax => { ax.ticks = hourTicks(d); }, ticks: { callback: (v, i, t) => t[i].at } },
 			y: { title: { display: true, text: 'W  (− = export)' } }
 		},
 		plugins: {
@@ -222,13 +240,13 @@ function drawVolts(d) {
 	}
 	const ds = groups.map(g => ({
 		label: groups.length > 1 ? CH[g.i].name : 'Voltage', borderColor: col(g.i), backgroundColor: col(g.i), borderWidth: 1.5, pointRadius: 0,
-		data: g.rows.map(r => ({ x: (r[0] - d.from) / 3600, y: r[4] })), spanGaps: 180 / 3600
+		data: g.rows.map(r => ({ x: (r[0] - d.from) / 3600, y: r[4] })), ...JOIN
 	}));
 	const opt = {
 		responsive: true, maintainAspectRatio: false, animation: false, parsing: false, normalized: true,
 		interaction: { mode: 'nearest', axis: 'x', intersect: false },
 		scales: {
-			x: { type: 'linear', min: 0, max: (d.to - d.from) / 3600, ticks: { stepSize: 3, callback: h => String(Math.floor(h)).padStart(2, '0') + ':00' } },
+			x: { type: 'linear', min: 0, max: (d.to - d.from) / 3600, afterBuildTicks: ax => { ax.ticks = hourTicks(d); }, ticks: { callback: (v, i, t) => t[i].at } },
 			y: { title: { display: true, text: 'V' }, grace: '5%' }
 		},
 		plugins: {
@@ -260,17 +278,20 @@ function drawEnergy(d) {
 		responsive: true, maintainAspectRatio: false, animation: false,
 		interaction: { mode: 'index', intersect: false },
 		scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: v => fmt(Math.abs(v), 1) } } },
-		plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: it => `${it.dataset.label}: ${kwh(Math.abs(it.parsed.y))}` } } }
+		plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: it => `${it.dataset.label}: ${kwh(Math.abs(it.parsed.y))}`,
+			footer: it => [[e.cost, 'Import cost'], [e.earn, 'Export earnings'], [c.grid && d.daily.fee, 'Connection fee'], [c.grid && d.daily.credit, 'Low-import credit'], [c.grid && d.daily.rebate, 'Rebate']]
+				.map(([a, l]) => [l, it.length ? a?.[it[0].dataIndex] : 0]).filter(x => x[1] >= 0.0005).map(([l, v]) => `${l}: ${money(v)}`) } } }
 	};
 	if (energyChart) { energyChart.data = data; energyChart.options = opt; energyChart.update(); }
 	else energyChart = new Chart(document.getElementById('energy'), { type: 'bar', data, options: opt });
 }
 
-// same layout as the FoxESS dashboard: one figure per cell, each channel's figures together
+// same layout as the FoxESS dashboard: one figure per cell, each channel's figures together, money last
 function drawTotals(d) {
-	const cell = (label, val, c) => `<div><span>${c ? `<i style="background:var(${c})"></i>` : ''}${label}</span><b>${kwh(val)}</b></div>`;
+	const cell = (label, val, c, f = kwh) => `<div><span>${c ? `<i style="background:var(${c})"></i>` : ''}${label}</span><b>${f(val)}</b></div>`;
 	const oneGrid = Object.values(CH).filter(c => c.grid).length === 1;
-	document.getElementById('totals').innerHTML = Object.entries(CH).map(([i, c]) => {
+	let costs = '', out = d.daily.fee_total, back = d.daily.credit_total + d.daily.rebate_total, both = [FEE, CREDIT || REBATE];
+	const sums = Object.entries(CH).map(([i, c]) => {
 		const e = d.energy[i];
 		// "Grid import" says enough on its own; other channels need their name, e.g. "Battery charged"
 		const name = l => c.grid && oneGrid ? l : `${c.name} ${l.toLowerCase()}`;
@@ -279,9 +300,19 @@ function drawTotals(d) {
 			  cell(`${name(c.imp)} (${INFREE(c)})`, e.imp_free_total, '--free') +
 			  cell(`${name(c.imp)} (total)`, e.imp_total)
 			: cell(name(c.imp), e.imp_total, '--imp');
+		costs += (e.cost ? cell(name('Import cost'), e.cost_total, null, money) : '') +
+			(e.earn ? cell(name('Export earnings'), e.earn_total, null, money) : '');
+		out += e.cost_total ?? 0; back += e.earn_total ?? 0;
+		if (e.cost) both[0] = true;
+		if (e.earn) both[1] = true;
 		return inn + cell(name(c.exp), e.exp_total, '--exp') +
 			(e.imp_total >= 0.005 && e.exp_total >= 0.005 ? cell(`${c.name} net`, e.imp_total - e.exp_total) : '');
 	}).join('');
+	costs += (FEE ? cell('Connection fee', d.daily.fee_total, null, money) : '') +
+		(CREDIT ? cell('Low-import credit', d.daily.credit_total, null, v => v == null ? '–' : '$' + fmt(v, 2)) : '') +
+		(REBATE ? cell('Rebate', d.daily.rebate_total, null, money) : '') +
+		(both[0] && both[1] ? cell(back >= out ? 'Net earnings' : 'Net cost', Math.abs(back - out), null, money) : '');
+	document.getElementById('totals').innerHTML = sums + (costs ? '<div class="br"></div>' + costs : '');
 }
 
 async function today() {

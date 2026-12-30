@@ -13,6 +13,18 @@ return [
 	// Free grid import windows, local time, [start, end) as 'HH:MM' (end may be '24:00').
 	// Import inside them is shown apart from the rest. Empty = off.
 	'free_import' => [],               // e.g. [['11:00', '14:00']]
+	// Import rates, local time, as [start, end, c/kWh], including any tax. Overlapping windows add
+	// up; import outside every window is free. Shown as import cost.
+	'import_rates' => [],              // e.g. [['00:00', '16:00', 30], ['16:00', '23:00', 45 * 1.1], ['23:00', '24:00', 30]]
+	// Paid export windows, local time, as [start, end, c/kWh], with an optional limit on the kWh
+	// paid per day. Overlapping windows add up, so a bonus rate goes in its own window. Shown as export earnings. Empty = off.
+	'export_rates' => [],              // e.g. [['15:00', '21:00', 3], ['17:00', '19:00', 7, 12]]
+	// Daily connection (supply) fee in $, including any tax. 0 = off.
+	'daily_fee' => 0,
+	// Daily rebate or concession in $, e.g. a bill's rebate divided by its number of days. 0 = off.
+	'daily_rebate' => 0,
+	// Daily credit for importing very little in a window: [start, end, below this many kWh, $]. Empty = off.
+	'import_credit' => [],      // e.g. ['17:00', '19:00', 0.05, 1]
 	// One entry per meter channel em1:0..2 (device profile must be "monophase").
 	// 'grid' => true marks a channel on the incoming mains: its import is labelled free / paid.
 	// Sign convention: positive power = "imp" counter, negative power = "exp" counter.

@@ -56,6 +56,11 @@ Edit `config.php`:
 | `secret` | **Required.** At least 32 random characters; signs login cookies. Changing it logs everyone out. |
 | `channels` | Name and in/out labels for `em1:0`–`em1:2` (see [Example layouts](#example-layouts)). `'grid' => true` marks a channel on the incoming mains, so its import is labelled free / paid. |
 | `free_import` | Free grid import windows in local time, e.g. `[['11:00', '14:00']]`. Import inside them is shown apart from the rest in the energy chart, tiles and totals. Empty (the default) turns it off. |
+| `import_rates` | Import rates in local time in c/kWh including any tax, e.g. `[['00:00', '16:00', 30], ['16:00', '23:00', 45 * 1.1], ['23:00', '24:00', 30]]`. Overlapping windows add up, and import outside every window counts as free, so leave free periods out. Shown as import cost in the same places as the export earnings below, with the net of the two in the totals. Empty (the default) turns it off. |
+| `export_rates` | Paid export windows in local time with a rate in c/kWh, e.g. `[['15:00', '21:00', 3], ['17:00', '19:00', 7, 12]]`. Overlapping windows add up, and the optional fourth value limits the kWh paid per day at that rate, so this pays 2c from 4pm to 9pm, plus 8c on the first 10 kWh from 6pm to 8pm. Shown as export earnings on the grid tile, in the energy chart's popup and in the totals, for channels marked `'grid' => true`. Empty (the default) turns it off. |
+| `daily_fee` | Daily connection (supply) fee in dollars, including any tax, e.g. `1.50`. Counted for every day with data and included in the net cost. `0` (the default) turns it off. |
+| `daily_rebate` | Daily rebate or concession in dollars, taken off the net cost for every day with data. A bill's rebate divided by its number of days, e.g. `28.00 / 28`. `0` (the default) turns it off. |
+| `import_credit` | Daily credit for importing very little in a window, as `[start, end, kWh, dollars]`, e.g. `['17:00', '19:00', 0.05, 1]` for $1 when less than 60 Wh is imported from 6pm to 8pm. Shown as – until the window is over or the limit is reached. Empty (the default) turns it off. |
 
 ### 3. Create the database
 
@@ -83,7 +88,7 @@ The tab has three parts, all reading the meter over the same Modbus client:
 
   Readings are only passed on when the meter's own timestamp changes, so a missed or repeated poll doesn't double-count.
 - **Energy counters.** Reads registers 2300–2359 every 10 seconds and publishes the import/export Wh counters (retained) on `shelly/energy/em1:N`.
-- **Minute logger.** Rolls the 1-second readings from `shelly/fast/all` into one `em_minute` row per channel per minute (average, min and max power, plus the latest counters).
+- **Minute logger.** Rolls the 1-second readings from `shelly/fast/all` into one `em_minute` row per channel per minute (average, min and max power, plus the latest counters). If a minute has no readings, it repeats the last good one with `n = 0`, for up to 15 minutes; `setup/fill-gaps.php` later swaps those for the meter's own records.
 
 If you already poll the meter elsewhere and publish `shelly/fast/all` in the same shape, delete the poller nodes.
 
@@ -105,7 +110,22 @@ Then browse to the site and sign in. Logins are stored as bcrypt hashes in `user
 
 Changing a password signs that user out everywhere. Five failed sign-ins from one IP within 15 minutes locks that IP out for the rest of the window.
 
-### 6. (Optional) Turn off Shelly Cloud
+### 6. (Optional) Fill gaps from the meter
+
+The meter keeps its own 1-minute records, so minutes lost to WiFi or restarts can be added later, and minutes logged from fewer than 50 readings corrected. Rows taken from the meter have no `f_avg`; `n` stays the number of readings logged. Energy counters that were logged are never changed.
+
+```sh
+php setup/fill-gaps.php --all --dry-run   # show what would be added
+php setup/fill-gaps.php --all             # check everything the meter still holds
+```
+
+To keep it filled, run it from cron, e.g. in `/etc/cron.d/shelly-fill-gaps` (adjust the path):
+
+```
+7-59/10 * * * * www-data php /var/www/shelly/setup/fill-gaps.php 2>&1 | logger -t shelly-fill-gaps
+```
+
+### 7. (Optional) Turn off Shelly Cloud
 
 Once local logging is working, disable Cloud in the device web UI (Settings → Shelly Cloud), or run:
 
@@ -182,7 +202,7 @@ Positive power increments the meter's **import** counter (`total_act_energy`); n
 |---|---|
 | `ts` | Unix time of the minute start (UTC) |
 | `ch` | Channel 0–2 |
-| `n` | Number of 1 s samples in the minute |
+| `n` | Number of 1 s samples in the minute; 0 if the row was filled in |
 | `p_avg`, `p_min`, `p_max` | Active power, W (negative = export) |
 | `s_avg`, `v_avg`, `i_avg`, `pf_avg`, `f_avg` | Apparent power, voltage, current, power factor, frequency |
 | `e_imp`, `e_exp` | Lifetime import and export counters (Wh) at the end of the minute |
@@ -212,6 +232,7 @@ All endpoints need a signed-in session and return JSON (`401` otherwise).
 | `setup/schema.sql`, `setup/install-db.sh` | Database schema and installer |
 | `setup/node-red-shelly-logger.json` | Node-RED flow: 1 s poller, energy counters and minute logger |
 | `setup/passwd.php` | User management (CLI only) |
+| `setup/fill-gaps.php` | Fills and corrects the log from the meter's own 1-minute records (CLI only) |
 
 `setup/` holds no secrets, but you can block it from the web, e.g. in nginx: `location ^~ /setup/ { deny all; }`.
 

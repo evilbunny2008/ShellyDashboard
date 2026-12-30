@@ -19,3 +19,10 @@ CREATE TABLE IF NOT EXISTS em_minute (
 	PRIMARY KEY (ch, ts),
 	KEY (ts)
 ) ENGINE=InnoDB;
+
+-- Latest reading (single row, id = 1), refreshed every 2 s by the logger.
+CREATE TABLE IF NOT EXISTS em_live (
+	id   TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+	ts   INT UNSIGNED     NOT NULL,
+	data TEXT             NOT NULL               -- JSON: per channel power, voltage, current, pf, freq and Wh counters
+) ENGINE=InnoDB;
