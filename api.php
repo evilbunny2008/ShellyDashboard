@@ -127,12 +127,12 @@ function buckets(array $energy, array $labels, array $channels, bool $free): arr
 	foreach ($channels as $ch => $_) {
 		$imp = $exp = $fr = [];
 		foreach ($labels as $l) {
-			$imp[] = round(($energy[$ch][$l]['imp'] ?? 0) / 1000, 3);
-			$exp[] = round(($energy[$ch][$l]['exp'] ?? 0) / 1000, 3);
-			$fr[]  = round(($energy[$ch][$l]['imp_free'] ?? 0) / 1000, 3);
+			$imp[] = round(($energy[$ch][$l]['imp'] ?? 0) / 1000, 5);
+			$exp[] = round(($energy[$ch][$l]['exp'] ?? 0) / 1000, 5);
+			$fr[]  = round(($energy[$ch][$l]['imp_free'] ?? 0) / 1000, 5);
 		}
-		$out[$ch] = ['imp' => $imp, 'exp' => $exp, 'imp_total' => round(array_sum($imp), 2), 'exp_total' => round(array_sum($exp), 2)];
-		if ($free) $out[$ch] += ['imp_free' => $fr, 'imp_free_total' => round(array_sum($fr), 2)];
+		$out[$ch] = ['imp' => $imp, 'exp' => $exp, 'imp_total' => round(array_sum($imp), 5), 'exp_total' => round(array_sum($exp), 5)];
+		if ($free) $out[$ch] += ['imp_free' => $fr, 'imp_free_total' => round(array_sum($fr), 5)];
 	}
 	return $out;
 }
@@ -169,7 +169,7 @@ try {
 		$st->execute([$from, $to]);
 		$power = [];
 		foreach ($st as $r) {
-			$power[(int)$r['ch']][] = [(int)$r['ts'], round($r['p_avg'], 1), round($r['p_min'], 1), round($r['p_max'], 1),
+			$power[(int)$r['ch']][] = [(int)$r['ts'], round($r['p_avg'], 2), round($r['p_min'], 1), round($r['p_max'], 1),
 				$r['v_avg'] === null ? null : round($r['v_avg'], 1)];
 		}
 		$labels = [];

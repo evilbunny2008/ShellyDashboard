@@ -93,8 +93,13 @@ const REST = c => c.grid ? 'paid' : 'other times', INFREE = c => c.grid ? 'free'
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const col = i => css('--c' + i);
 const fmt = (v, d = 0) => v == null ? '–' : Number(v).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
-const kw = w => w == null ? '– W' : Math.abs(w) >= 1000 ? fmt(Math.abs(w) / 1000, 2) + ' kW' : fmt(Math.abs(w)) + ' W';   // as on the FoxESS dashboard
-const kwh = e => e == null ? '–' : Math.abs(e) < 0.9995 ? fmt(Math.abs(e) < 0.0005 ? 0 : e * 1000) + ' Wh' : fmt(e, 2) + ' kWh';   // energy given in kWh
+// a W or Wh figure: up to 2 decimals below 10 and 1 below 100, only as many as the reading has
+const w1 = x => {
+	const a = Math.abs(x), d = a < 9.995 ? 2 : a < 99.95 ? 1 : 0;
+	return a < 0.005 ? '0' : Number(x).toLocaleString(undefined, { maximumFractionDigits: d });
+};
+const kw = w => w == null ? '– W' : Math.abs(w) >= 1000 ? fmt(Math.abs(w) / 1000, 2) + ' kW' : w1(Math.abs(w)) + ' W';   // as on the FoxESS dashboard
+const kwh = e => e == null ? '–' : Math.abs(e) < 0.9995 ? w1(e * 1000) + ' Wh' : fmt(e, 2) + ' kWh';   // energy given in kWh
 // all API calls go through here; an expired login bounces to the sign-in page
 async function api(q) {
 	const r = await fetch('api.php?' + q);
@@ -134,7 +139,7 @@ async function live() {
 			dir.className = 'dir ' + (Math.abs(p) < 5 ? '' : isImp ? 'imp' : 'exp');
 			t.querySelector('.meta').textContent = `${fmt(v.voltage, 1)} V · ${fmt(v.current, 2)} A · PF ${fmt(v.pf, 2)} · ${fmt(v.freq, 1)} Hz`;
 			if (todayE) t.querySelector('.today').innerHTML =
-				`Today: <span class="imp">${c.imp} ${fmt(todayE[i].imp_total, 2)}</span> ${FREE && todayE[i].imp_free_total > 0 ? `(${fmt(todayE[i].imp_free_total, 2)} ${INFREE(c)}) ` : ''}· <span class="exp">${c.exp} ${fmt(todayE[i].exp_total, 2)}</span> kWh`;
+				`Today: <span class="imp">${c.imp} ${fmt(todayE[i].imp_total, 2)}</span> ${FREE && todayE[i].imp_free_total >= 0.005 ? `(${fmt(todayE[i].imp_free_total, 2)} ${INFREE(c)}) ` : ''}· <span class="exp">${c.exp} ${fmt(todayE[i].exp_total, 2)}</span> kWh`;
 		}
 		dot.className = 'ok';
 		document.getElementById('upd').textContent = new Date(d.ts * 1000).toLocaleTimeString();
@@ -198,7 +203,7 @@ function drawPower(d) {
 			legend: { labels: { boxWidth: 12 } },
 			tooltip: { callbacks: {
 				title: it => new Date((d.from + it[0].parsed.x * 3600) * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: TZ }),
-				label: it => `${it.dataset.label}: ${fmt(it.parsed.y)} W` } }
+				label: it => `${it.dataset.label}: ${w1(it.parsed.y)} W` } }
 		}
 	};
 	if (powerChart) { powerChart.data.datasets = ds; powerChart.options = opt; powerChart.update(); }
@@ -244,7 +249,7 @@ function drawEnergy(d) {
 	const data = {
 		labels: d.labels,
 		datasets: [
-			...(FREE && (c.grid || e.imp_total > 0) ? [
+			...(FREE && (c.grid || e.imp_total >= 0.005) ? [
 				{ label: `${c.imp} (${REST(c)})`, data: e.imp.map((x, n) => Math.max(0, x - e.imp_free[n])), backgroundColor: css('--imp'), borderRadius: 3, stack: 's' },
 				{ label: `${c.imp} (${INFREE(c)})`, data: e.imp_free, backgroundColor: css('--free'), borderRadius: 3, stack: 's' }
 			] : [{ label: c.imp, data: e.imp, backgroundColor: css('--imp'), borderRadius: 3, stack: 's' }]),
@@ -255,7 +260,7 @@ function drawEnergy(d) {
 		responsive: true, maintainAspectRatio: false, animation: false,
 		interaction: { mode: 'index', intersect: false },
 		scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: v => fmt(Math.abs(v), 1) } } },
-		plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: it => `${it.dataset.label}: ${fmt(Math.abs(it.parsed.y), 2)} kWh` } } }
+		plugins: { legend: { labels: { boxWidth: 12 } }, tooltip: { callbacks: { label: it => `${it.dataset.label}: ${kwh(Math.abs(it.parsed.y))}` } } }
 	};
 	if (energyChart) { energyChart.data = data; energyChart.options = opt; energyChart.update(); }
 	else energyChart = new Chart(document.getElementById('energy'), { type: 'bar', data, options: opt });
@@ -269,13 +274,13 @@ function drawTotals(d) {
 		const e = d.energy[i];
 		// "Grid import" says enough on its own; other channels need their name, e.g. "Battery charged"
 		const name = l => c.grid && oneGrid ? l : `${c.name} ${l.toLowerCase()}`;
-		const inn = FREE && (c.grid || e.imp_total > 0)
+		const inn = FREE && (c.grid || e.imp_total >= 0.005)
 			? cell(`${name(c.imp)} (${REST(c)})`, e.imp_total - e.imp_free_total, '--imp') +
 			  cell(`${name(c.imp)} (${INFREE(c)})`, e.imp_free_total, '--free') +
 			  cell(`${name(c.imp)} (total)`, e.imp_total)
 			: cell(name(c.imp), e.imp_total, '--imp');
 		return inn + cell(name(c.exp), e.exp_total, '--exp') +
-			(e.imp_total > 0 && e.exp_total > 0 ? cell(`${c.name} net`, e.imp_total - e.exp_total) : '');
+			(e.imp_total >= 0.005 && e.exp_total >= 0.005 ? cell(`${c.name} net`, e.imp_total - e.exp_total) : '');
 	}).join('');
 }
 
