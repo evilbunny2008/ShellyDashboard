@@ -288,11 +288,14 @@ function drawEnergy(d) {
 
 // the sum of a period: [label, value]. With a rebate it is given both with and without, as a
 // retailer's own figures may leave it out; a minus is for one that goes the other way
-function netCost(net, rebate) {
-	const label = net >= 0 ? 'Net earnings' : 'Net cost', usd = v => (v <= -0.005 ? '-$' : '$') + fmt(Math.abs(v), 2);
+function netCost(net, rebate, note = '') {
+	const label = (net >= 0 ? 'Net earnings' : 'Net cost') + note, usd = v => (v <= -0.005 ? '-$' : '$') + fmt(Math.abs(v), 2);
 	if (!REBATE) return [label, money(Math.abs(net))];
 	return [label + ' (with / without rebate)', [net, net - rebate].map(v => usd(net >= 0 ? v : -v)).join(' / ')];
 }
+// one figure, or two while today's low-import credit can still go either way
+const netCosts = (net, daily) => (daily.credit_open > 0 ? [[net + daily.credit_open, ' if credit earned'], [net, ' if credit missed']] : [[net]])
+	.map(([v, note]) => netCost(v, daily.rebate_total, note));
 
 // same layout as the FoxESS dashboard: one figure per cell, each channel's figures together, money last
 function drawTotals(d) {
@@ -318,8 +321,7 @@ function drawTotals(d) {
 	}).join('');
 	costs += (FEE ? cell('Connection fee', d.daily.fee_total, null, money) : '') +
 		(CREDIT ? cell('Low-import credit', d.daily.credit_total, null, v => v == null ? '–' : '$' + fmt(v, 2)) : '') +
-		(REBATE ? cell('Rebate', d.daily.rebate_total, null, money) : '') +
-		(both[0] && both[1] ? cell(...netCost(back - out, d.daily.rebate_total), null, v => v) : '');
+		(both[0] && both[1] ? netCosts(back - out, d.daily).map(([l, v]) => cell(l, v, null, x => x)).join('') : '');
 	document.getElementById('totals').innerHTML = sums + (costs ? '<div class="br"></div>' + costs : '');
 }
 

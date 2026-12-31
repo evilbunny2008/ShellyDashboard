@@ -154,10 +154,11 @@ function periodEnergy(PDO $pdo, array $cfg, DateTimeZone $tz, int $from, int $to
 // Fixed daily charges in $: 'daily_fee' and 'daily_rebate' for each day with data, and
 // 'import_credit' for each day
 // whose import inside the credit window stayed below the limit. A day is decided once its window
-// is over, or as soon as the import reaches the limit.
+// is over, or as soon as the import reaches the limit; until then 'credit_open' holds what it may still pay.
 function daily(PDO $pdo, array $cfg, DateTimeZone $tz, int $from, int $to, string $bucketFmt, array $labels): array
 {
 	$fee = $rebate = $credit = [];
+	$open = 0;
 	[$lo, $hi] = $pdo->query('SELECT MIN(ts), MAX(ts) FROM em_minute')->fetch(PDO::FETCH_NUM);
 	if ($lo !== null) {
 		foreach (windows([['00:00', '24:00']], $tz, $from, $to) as [$a, $b]) {
@@ -171,20 +172,24 @@ function daily(PDO $pdo, array $cfg, DateTimeZone $tz, int $from, int $to, strin
 			[, , $max, $pay] = $cfg['import_credit'];
 			$sofar = $over = [];
 			foreach (windows([$cfg['import_credit']], $tz, $from, $to) as [$a, $b]) {
-				if ($a > $hi) continue;
+				if ($a > $hi) {
+					if (strtotime(date('Y-m-d', $a)) <= $hi) $open += $pay;   // later today, not days to come
+					continue;
+				}
 				$sofar[] = [$a, min($b, $hi + 60), 0, INF];
 				$over[date('Y-m-d', $a)] = $b <= $hi + 60;
 			}
 			$used = [];   // Wh per day, all grid channels together
 			foreach (inWindows($pdo, 'e_imp', $grid, $sofar, 'Y-m-d') as [, $day, $wh]) $used[$day] = ($used[$day] ?? 0) + $wh;
 			foreach ($used as $day => $wh) {
-				if (!$over[$day] && $wh / 1000 < $max) continue;
+				if (!$over[$day] && $wh / 1000 < $max) { $open += $pay; continue; }
 				$l = date($bucketFmt, strtotime("$day 12:00"));
 				$credit[$l] = ($credit[$l] ?? 0) + ($wh / 1000 < $max ? $pay : 0);
 			}
 		}
 	}
-	$out = ['fee_total' => round(array_sum($fee), 5), 'rebate_total' => round(array_sum($rebate), 5), 'credit_total' => $credit ? round(array_sum($credit), 5) : null];   // null: nothing decided yet
+	$out = ['fee_total' => round(array_sum($fee), 5), 'rebate_total' => round(array_sum($rebate), 5), 'credit_total' => $credit ? round(array_sum($credit), 5) : null,   // null: nothing decided yet
+		'credit_open' => $open];
 	// by the hour these mean nothing, so the day view only gets the totals
 	if (!str_contains($bucketFmt, 'H')) {
 		$out['fee']    = array_map(fn($l) => round($fee[$l] ?? 0, 5), $labels);
