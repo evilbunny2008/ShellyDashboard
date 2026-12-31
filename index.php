@@ -286,6 +286,14 @@ function drawEnergy(d) {
 	else energyChart = new Chart(document.getElementById('energy'), { type: 'bar', data, options: opt });
 }
 
+// the sum of a period: [label, value]. With a rebate it is given both with and without, as a
+// retailer's own figures may leave it out; a minus is for one that goes the other way
+function netCost(net, rebate) {
+	const label = net >= 0 ? 'Net earnings' : 'Net cost', usd = v => (v <= -0.005 ? '-$' : '$') + fmt(Math.abs(v), 2);
+	if (!REBATE) return [label, money(Math.abs(net))];
+	return [label + ' (with / without rebate)', [net, net - rebate].map(v => usd(net >= 0 ? v : -v)).join(' / ')];
+}
+
 // same layout as the FoxESS dashboard: one figure per cell, each channel's figures together, money last
 function drawTotals(d) {
 	const cell = (label, val, c, f = kwh) => `<div><span>${c ? `<i style="background:var(${c})"></i>` : ''}${label}</span><b>${f(val)}</b></div>`;
@@ -311,7 +319,7 @@ function drawTotals(d) {
 	costs += (FEE ? cell('Connection fee', d.daily.fee_total, null, money) : '') +
 		(CREDIT ? cell('Low-import credit', d.daily.credit_total, null, v => v == null ? '–' : '$' + fmt(v, 2)) : '') +
 		(REBATE ? cell('Rebate', d.daily.rebate_total, null, money) : '') +
-		(both[0] && both[1] ? cell(back >= out ? 'Net earnings' : 'Net cost', Math.abs(back - out), null, money) : '');
+		(both[0] && both[1] ? cell(...netCost(back - out, d.daily.rebate_total), null, v => v) : '');
 	document.getElementById('totals').innerHTML = sums + (costs ? '<div class="br"></div>' + costs : '');
 }
 
