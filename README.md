@@ -9,6 +9,25 @@ A self-hosted replacement for the Shelly Cloud energy views, for the **Shelly Pr
 - **MQTT.** Energy counters are also published as retained messages for Home Assistant or anything else on your broker.
 - Light and dark themes, mobile-friendly, time-zone and DST aware.
 
+## Screenshots
+
+*Made-up data and prices, not a real home.*
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/day-dark.png">
+  <img src="screenshots/day-light.png" alt="Day view: live tiles for mains, battery and solar, power and voltage curves, hourly energy and totals with costs">
+</picture>
+
+<details>
+<summary>Month view</summary>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/month-dark.png">
+  <img src="screenshots/month-light.png" alt="Month view: daily energy and totals with costs">
+</picture>
+
+</details>
+
 ## How it fits together
 
 ```
