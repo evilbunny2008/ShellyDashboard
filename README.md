@@ -80,6 +80,7 @@ Edit `config.php`:
 | `daily_fee` | Daily connection (supply) fee in dollars, including any tax, e.g. `1.50`. Counted for every day with data and included in the net cost. `0` (the default) turns it off. |
 | `daily_rebate` | Daily rebate or concession in dollars, taken off the net cost for every day with data. The net cost is then shown both with and without it. As on a bill, a negative net cost means you are in credit. A bill's rebate divided by its number of days, e.g. `28.00 / 28`. `0` (the default) turns it off. |
 | `import_credit` | Daily credit for importing very little in a window, as `[start, end, kWh, dollars]`, e.g. `['17:00', '19:00', 0.05, 1]` for $1 when less than 50 Wh is imported from 5pm to 7pm. Shown as – until the window is over or the limit is reached; until then the net cost is shown both with and without the credit. Empty (the default) turns it off. |
+| `import_extra` | Import in W that your retailer's meter counts and the Shelly misses, such as a constant trickle while a battery holds the grid near zero. Work it out by comparing a bill with the **Bill** view. Added to the import cost only, whenever an import rate applies; the kWh shown and the low-import credit stay as measured. `0` (the default) turns it off. |
 | `bill_cycle` | Your retailer's billing period, as `[last day of any bill, days in a bill]`, e.g. `['2026-01-31', 28]`. Adds a **Bill** view next to Month, with the same daily bars and totals. Empty (the default) leaves it out. |
 
 ### 3. Create the database

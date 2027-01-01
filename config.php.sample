@@ -25,6 +25,7 @@ return [
 	'daily_rebate' => 0,
 	// Daily credit for importing very little in a window: [start, end, below this many kWh, $]. Empty = off.
 	'import_credit' => [],      // e.g. ['17:00', '19:00', 0.05, 1]
+	'import_extra' => 0,        // W of import your retailer's meter counts that the Shelly misses, e.g. 0.4
 	'bill_cycle' => [],         // e.g. ['2026-01-31', 28]: last day of any bill, and days in a bill
 	// One entry per meter channel em1:0..2 (device profile must be "monophase").
 	// 'grid' => true marks a channel on the incoming mains: its import is labelled free / paid.

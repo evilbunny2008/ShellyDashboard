@@ -86,7 +86,7 @@ function windows(array $list, DateTimeZone $tz, int $from, int $to): array
 	return $out;
 }
 
-// Energy (Wh) counted by $col (e_imp or e_exp) inside each window, as [channel, bucket, Wh, rate].
+// Energy (Wh) counted by $col (e_imp or e_exp) inside each window, as [channel, bucket, Wh, rate, seconds logged].
 // A window's daily limit is shared by the channels.
 // Uses the counters at the end of the minute before each boundary, so it is exact to the minute.
 function inWindows(PDO $pdo, string $col, array $chs, array $windows, string $bucketFmt): array
@@ -124,7 +124,7 @@ function inWindows(PDO $pdo, string $col, array $chs, array $windows, string $bu
 			if ($ca === null || $cb === null) continue;
 			$v = min(max(0, $cb - $ca), $max * 1000 - ($used[$i] ?? 0));
 			$used[$i] = ($used[$i] ?? 0) + $v;
-			$out[] = [$ch, date($bucketFmt, $a), $v, $rate];
+			$out[] = [$ch, date($bucketFmt, $a), $v, $rate, max(0, min($b, $hi + 60) - max($a, $lo))];
 		}
 	}
 	return $out;
@@ -133,6 +133,7 @@ function inWindows(PDO $pdo, string $col, array $chs, array $windows, string $bu
 // Energy for a period. With 'free_import' set, adds 'imp_free' (Wh): the part of each channel's
 // import inside those windows. With 'import_rates' / 'export_rates' set, adds 'cost' / 'earn'
 // ($) to the grid channels: energy inside each window times its rate. Overlapping windows add up.
+// 'import_extra' (W) is import the retailer's meter counts and this one misses; it only goes into 'cost'.
 function periodEnergy(PDO $pdo, array $cfg, DateTimeZone $tz, int $from, int $to, string $bucketFmt): array
 {
 	$energy = energy($pdo, $from, $to, $bucketFmt);
@@ -144,7 +145,8 @@ function periodEnergy(PDO $pdo, array $cfg, DateTimeZone $tz, int $from, int $to
 	$grid = array_filter(array_keys($energy), fn($ch) => !empty($cfg['channels'][$ch]['grid']));
 	foreach (['import_rates' => ['cost', 'e_imp'], 'export_rates' => ['earn', 'e_exp']] as $c => [$key, $col]) {
 		if (empty($cfg[$c])) continue;
-		foreach (inWindows($pdo, $col, $grid, windows($cfg[$c], $tz, $from, $to), $bucketFmt) as [$ch, $l, $wh, $rate]) {
+		foreach (inWindows($pdo, $col, $grid, windows($cfg[$c], $tz, $from, $to), $bucketFmt) as [$ch, $l, $wh, $rate, $secs]) {
+			if ($key === 'cost') $wh += ($cfg['import_extra'] ?? 0) / count($grid) * $secs / 3600;
 			if (isset($energy[$ch][$l])) $energy[$ch][$l][$key] = ($energy[$ch][$l][$key] ?? 0) + $wh / 1000 * $rate / 100;
 		}
 	}
