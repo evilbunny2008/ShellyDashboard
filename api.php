@@ -283,6 +283,23 @@ try {
 		$daily = daily($pdo, $cfg, $tz, $from, $to, 'Y-m-d', $labels);
 		out(['month' => $d->format('Y-m'), 'labels' => array_map(fn($l) => (int)substr($l, 8), $labels), 'energy' => $e, 'daily' => $daily]);
 
+	case 'bill':   // the retailer's billing period that has the given date in it
+		[$end, $days] = ($cfg['bill_cycle'] ?? []) + ['', 0];
+		$end = DateTimeImmutable::createFromFormat('!Y-m-d', $end, $tz);
+		if (!$end || $days < 1) out(['error' => 'bill_cycle is not set in config.php'], 400);
+		$d = DateTimeImmutable::createFromFormat('!Y-m-d', $_GET['date'] ?? '', $tz) ?: new DateTimeImmutable('today', $tz);
+		$first = $end->modify('+1 day');
+		$d = $first->modify(sprintf('%+d days', floor((int)$first->diff($d)->format('%r%a') / $days) * $days));
+		$from = $d->getTimestamp();
+		$to   = $d->modify("+$days days")->getTimestamp();
+		$labels = [];
+		for ($x = $d; $x->getTimestamp() < $to; $x = $x->modify('+1 day')) $labels[] = $x->format('Y-m-d');
+		$pdo = db($cfg);
+		out(['start' => $labels[0], 'end' => end($labels),
+			'labels' => array_map(fn($l) => date($l === $labels[0] || str_ends_with($l, '-01') ? 'j M' : 'j', strtotime($l)), $labels),
+			'energy' => buckets(periodEnergy($pdo, $cfg, $tz, $from, $to, 'Y-m-d'), $labels, $cfg),
+			'daily' => daily($pdo, $cfg, $tz, $from, $to, 'Y-m-d', $labels)]);
+
 	case 'year':
 		$y = preg_match('/^\d{4}$/', $_GET['year'] ?? '') ? (int)$_GET['year'] : (int)date('Y');
 		$d = (new DateTimeImmutable('now', $tz))->setDate($y, 1, 1)->setTime(0, 0);

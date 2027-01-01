@@ -78,8 +78,9 @@ Edit `config.php`:
 | `import_rates` | Import rates in local time in c/kWh including any tax, e.g. `[['00:00', '16:00', 30], ['16:00', '23:00', 45 * 1.1], ['23:00', '24:00', 30]]`. Overlapping windows add up, and import outside every window counts as free, so leave free periods out. Shown as import cost in the same places as the export earnings below, with the net of the two in the totals. Empty (the default) turns it off. |
 | `export_rates` | Paid export windows in local time with a rate in c/kWh, e.g. `[['15:00', '21:00', 3], ['17:00', '19:00', 7, 12]]`. Overlapping windows add up, and the optional fourth value limits the kWh paid per day at that rate, so this pays 3c from 3pm to 9pm, plus 7c on the first 12 kWh from 5pm to 7pm. Shown as export earnings on the grid tile, in the energy chart's popup and in the totals, for channels marked `'grid' => true`. Empty (the default) turns it off. |
 | `daily_fee` | Daily connection (supply) fee in dollars, including any tax, e.g. `1.50`. Counted for every day with data and included in the net cost. `0` (the default) turns it off. |
-| `daily_rebate` | Daily rebate or concession in dollars, taken off the net cost for every day with data. The net cost is then shown both with and without it. A bill's rebate divided by its number of days, e.g. `28.00 / 28`. `0` (the default) turns it off. |
+| `daily_rebate` | Daily rebate or concession in dollars, taken off the net cost for every day with data. The net cost is then shown both with and without it. As on a bill, a negative net cost means you are in credit. A bill's rebate divided by its number of days, e.g. `28.00 / 28`. `0` (the default) turns it off. |
 | `import_credit` | Daily credit for importing very little in a window, as `[start, end, kWh, dollars]`, e.g. `['17:00', '19:00', 0.05, 1]` for $1 when less than 50 Wh is imported from 5pm to 7pm. Shown as – until the window is over or the limit is reached; until then the net cost is shown both with and without the credit. Empty (the default) turns it off. |
+| `bill_cycle` | Your retailer's billing period, as `[last day of any bill, days in a bill]`, e.g. `['2026-01-31', 28]`. Adds a **Bill** view next to Month, with the same daily bars and totals. Empty (the default) leaves it out. |
 
 ### 3. Create the database
 
@@ -237,6 +238,7 @@ All endpoints need a signed-in session and return JSON (`401` otherwise).
 | `api.php?a=live` | Current readings and counters from the meter |
 | `api.php?a=day&date=YYYY-MM-DD` | Minute power and voltage curves and hourly energy |
 | `api.php?a=month&month=YYYY-MM` | Daily energy |
+| `api.php?a=bill&date=YYYY-MM-DD` | Daily energy for the billing period with that date in it |
 | `api.php?a=year&year=YYYY` | Monthly energy |
 
 ## Files

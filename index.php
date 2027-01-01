@@ -71,7 +71,7 @@ header form { margin: 0; }
 	<section class="tiles" id="tiles"></section>
 
 	<div class="controls">
-		<div class="seg" id="view"><button data-v="day" class="on">Day</button><button data-v="month">Month</button><button data-v="year">Year</button></div>
+		<div class="seg" id="view"><button data-v="day" class="on">Day</button><button data-v="month">Month</button><?= empty($cfg['bill_cycle']) ? '' : '<button data-v="bill">Bill</button>' ?><button data-v="year">Year</button></div>
 		<div class="nav"><button id="prev" aria-label="Previous">‹</button><span id="period"></span><button id="next" aria-label="Next">›</button></div>
 		<div class="seg" id="chan"></div>
 		<span id="err"></span>
@@ -89,6 +89,7 @@ header form { margin: 0; }
 const CH = <?= json_encode($cfg['channels']) ?>;
 const TZ = <?= json_encode($cfg['tz']) ?>;
 const FREE = <?= json_encode(!empty($cfg['free_import'])) ?>;   // free grid import windows are configured
+const BILL = <?= (int)($cfg['bill_cycle'][1] ?? 0) ?>;   // days in a billing period
 const FEE = <?= json_encode(!empty($cfg['daily_fee'])) ?>, REBATE = <?= json_encode(!empty($cfg['daily_rebate'])) ?>, CREDIT = <?= json_encode(!empty($cfg['import_credit'])) ?>;   // fixed daily charges are configured
 // what import outside / inside those windows is called: only the grid's is paid for
 const REST = c => c.grid ? 'paid' : 'other times', INFREE = c => c.grid ? 'free' : 'free period';
@@ -165,6 +166,7 @@ document.getElementById('view').onclick = e => {
 const step = n => {
 	if (view === 'day') cur.setDate(cur.getDate() + n);
 	else if (view === 'month') cur.setMonth(cur.getMonth() + n, 1);
+	else if (view === 'bill') cur.setDate(cur.getDate() + n * BILL);
 	else cur.setFullYear(cur.getFullYear() + n);
 	load();
 };
@@ -175,6 +177,7 @@ function periodParam() {
 	const s = ymd(cur);
 	if (view === 'day') return ['date', s, cur.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })];
 	if (view === 'month') return ['month', s.slice(0, 7), cur.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })];
+	if (view === 'bill') return ['date', s, '…'];   // the reply says which days the bill covers
 	return ['year', s.slice(0, 4), s.slice(0, 4)];
 }
 
@@ -189,6 +192,10 @@ async function load() {
 		if (!r.ok) throw new Error(d.error || r.status);
 	} catch (e) { err.textContent = 'Could not load data: ' + e.message; return; }
 
+	if (view === 'bill') {
+		const day = (v, o = {}) => new Date(v + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...o });
+		document.getElementById('period').textContent = day(d.start) + ' – ' + day(d.end, { year: 'numeric' });
+	}
 	if (view === 'day') { drawPower(d); drawVolts(d); }
 	drawEnergy(d);
 	drawTotals(d);
@@ -263,7 +270,7 @@ function drawVolts(d) {
 function drawEnergy(d) {
 	const e = d.energy[sel], c = CH[sel];
 	document.getElementById('energyTitle').textContent =
-		`${c.name} energy per ${view === 'day' ? 'hour' : view === 'month' ? 'day' : 'month'} (kWh)`;
+		`${c.name} energy per ${view === 'day' ? 'hour' : view === 'year' ? 'month' : 'day'} (kWh)`;
 	const data = {
 		labels: d.labels,
 		datasets: [
@@ -286,12 +293,12 @@ function drawEnergy(d) {
 	else energyChart = new Chart(document.getElementById('energy'), { type: 'bar', data, options: opt });
 }
 
-// the sum of a period: [label, value]. With a rebate it is given both with and without, as a
-// retailer's own figures may leave it out; a minus is for one that goes the other way
+// the sum of a period: [label, value]. Like a power bill, a cost is positive and being in credit is
+// negative. With a rebate it is given both with and without, as a retailer's own figures may leave it out
 function netCost(net, rebate, note = '') {
-	const label = (net >= 0 ? 'Net earnings' : 'Net cost') + note, usd = v => (v <= -0.005 ? '-$' : '$') + fmt(Math.abs(v), 2);
-	if (!REBATE) return [label, money(Math.abs(net))];
-	return [label + ' (with / without rebate)', [net, net - rebate].map(v => usd(net >= 0 ? v : -v)).join(' / ')];
+	const label = 'Net cost' + note, usd = v => (v <= -0.005 ? '-$' : '$') + fmt(Math.abs(v), 2);
+	if (!REBATE) return [label, (net >= 0.0005 ? '-' : '') + money(Math.abs(net))];
+	return [label + ' (with / without rebate)', usd(-net) + ' / ' + usd(rebate - net)];
 }
 // one figure, or two while today's low-import credit can still go either way
 const netCosts = (net, daily) => (daily.credit_open > 0 ? [[net + daily.credit_open, ' if credit earned'], [net, ' if credit missed']] : [[net]])
