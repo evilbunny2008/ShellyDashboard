@@ -307,7 +307,7 @@ function netCost(net, rebate, note = '') {
 const netCosts = (net, daily) => (daily.credit_open > 0 ? [[net + daily.credit_open, ' if credit earned'], [net, ' if credit missed']] : [[net]])
 	.map(([v, note]) => netCost(v, daily.rebate_total, note));
 
-// same layout as the FoxESS dashboard: one figure per cell, each channel's figures together, money last
+// same layout as the FoxESS dashboard: one figure per cell, a row for each channel, money last
 function drawTotals(d) {
 	const cell = (label, val, c, f = kwh) => `<div><span>${c ? `<i style="background:var(${c})"></i>` : ''}${label}</span><b>${f(val)}</b></div>`;
 	const oneGrid = Object.values(CH).filter(c => c.grid).length === 1;
@@ -327,8 +327,9 @@ function drawTotals(d) {
 		if (e.cost) both[0] = true;
 		if (e.earn) both[1] = true;
 		return inn + cell(name(c.exp), e.exp_total, '--exp') +
+			(e.earn ? cell(`${name(c.exp)} (paid)`, e.paid_total) : '') +
 			(e.imp_total >= 0.005 && e.exp_total >= 0.005 ? cell(`${c.name} net`, e.imp_total - e.exp_total) : '');
-	}).join('');
+	}).join('<div class="br"></div>');
 	costs += (FEE ? cell('Connection fee', d.daily.fee_total, null, money) : '') +
 		(CREDIT ? cell('Low-import credit', d.daily.credit_total, null, v => v == null ? '–' : '$' + fmt(v, 2)) : '') +
 		(both[0] && both[1] ? netCosts(back - out, d.daily).map(([l, v]) => cell(l, v, null, x => x)).join('') : '');

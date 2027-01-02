@@ -7,7 +7,7 @@
 // With 'free_import' set in config.php, each channel also has imp_free: the part of imp that
 // fell inside the free windows. imp itself is always the whole import.
 // With 'import_rates' / 'export_rates' set, each grid channel also has cost / earn: what its
-// import cost and its export earned, in dollars.
+// import cost and its export earned, in dollars, and paid_total: the export that earned anything, in kWh.
 // daily holds the fixed charges for the period in dollars: the connection fee,
 // rebate and low-import credit.
 require __DIR__ . '/auth.php';
@@ -130,6 +130,41 @@ function inWindows(PDO $pdo, string $col, array $chs, array $windows, string $bu
 	return $out;
 }
 
+// The time covered by windows with a rate, cut wherever one starts or ends: [a, b, the windows that cover it].
+function paidPieces(array $windows): array
+{
+	$days = $out = [];
+	foreach ($windows as $i => $w) if ($w[2] > 0) $days[date('Y-m-d', $w[0])][$i] = $w;   // a window never runs past midnight
+	foreach ($days as $ws) {
+		$cuts = array_unique(array_merge(array_column($ws, 0), array_column($ws, 1)));
+		sort($cuts);
+		for ($n = 0; $n + 1 < count($cuts); $n++) {
+			$in = array_keys(array_filter($ws, fn($w) => $w[0] <= $cuts[$n] && $w[1] >= $cuts[$n + 1]));
+			if ($in) $out[] = [$cuts[$n], $cuts[$n + 1], $in];
+		}
+	}
+	return $out;
+}
+
+// Export (Wh) of each channel that earned something. Energy inside several windows counts once, and
+// energy over the daily limit of every window it is in doesn't count.
+function paidExport(PDO $pdo, array $chs, array $windows): array
+{
+	$pieces = paidPieces($windows);
+	$paid = $used = [];
+	// the piece's number goes in place of the rate, to tell which one each result is for
+	$list = array_map(fn($p, $n) => [$p[0], $p[1], $n, INF], $pieces, array_keys($pieces));
+	foreach (inWindows($pdo, 'e_exp', $chs, $list, 'Y-m-d') as [$ch, , $wh, $n]) {
+		$most = 0;
+		foreach ($pieces[$n][2] as $i) {
+			$v = min($wh, $windows[$i][3] * 1000 - ($used[$i] ?? 0));
+			$used[$i] = ($used[$i] ?? 0) + $v; $most = max($most, $v);
+		}
+		$paid[$ch] = ($paid[$ch] ?? 0) + $most;
+	}
+	return $paid;
+}
+
 // Energy for a period. With 'free_import' set, adds 'imp_free' (Wh): the part of each channel's
 // import inside those windows. With 'import_rates' / 'export_rates' set, adds 'cost' / 'earn'
 // ($) to the grid channels: energy inside each window times its rate. Overlapping windows add up.
@@ -149,6 +184,9 @@ function periodEnergy(PDO $pdo, array $cfg, DateTimeZone $tz, int $from, int $to
 			if ($key === 'cost') $wh += ($cfg['import_extra'] ?? 0) / count($grid) * $secs / 3600;
 			if (isset($energy[$ch][$l])) $energy[$ch][$l][$key] = ($energy[$ch][$l][$key] ?? 0) + $wh / 1000 * $rate / 100;
 		}
+	}
+	if (!empty($cfg['export_rates'])) {
+		foreach (paidExport($pdo, $grid, windows($cfg['export_rates'], $tz, $from, $to)) as $ch => $wh) $energy[$ch]['paid'] = $wh;
 	}
 	return $energy;
 }
@@ -216,7 +254,7 @@ function buckets(array $energy, array $labels, array $cfg): array
 		$out[$ch] = ['imp' => $imp, 'exp' => $exp, 'imp_total' => round(array_sum($imp), 5), 'exp_total' => round(array_sum($exp), 5)];
 		if (!empty($cfg['free_import'])) $out[$ch] += ['imp_free' => $fr, 'imp_free_total' => round(array_sum($fr), 5)];
 		if (!empty($cfg['import_rates']) && !empty($c['grid'])) $out[$ch] += ['cost' => $cost, 'cost_total' => round(array_sum($cost), 5)];
-		if (!empty($cfg['export_rates']) && !empty($c['grid'])) $out[$ch] += ['earn' => $earn, 'earn_total' => round(array_sum($earn), 5)];
+		if (!empty($cfg['export_rates']) && !empty($c['grid'])) $out[$ch] += ['earn' => $earn, 'earn_total' => round(array_sum($earn), 5), 'paid_total' => round(($energy[$ch]['paid'] ?? 0) / 1000, 5)];
 	}
 	return $out;
 }
