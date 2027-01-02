@@ -181,16 +181,19 @@ function periodParam() {
 	return ['year', s.slice(0, 4), s.slice(0, 4)];
 }
 
+let loads = 0;   // replies can arrive out of order: only the newest request may draw
 async function load() {
+	const id = ++loads;
 	const [k, v, label] = periodParam();
 	document.getElementById('period').textContent = label;
-	for (const id of ['powerCard', 'voltCard']) document.getElementById(id).style.display = view === 'day' ? '' : 'none';
+	for (const c of ['powerCard', 'voltCard']) document.getElementById(c).style.display = view === 'day' ? '' : 'none';
 	const err = document.getElementById('err'); err.textContent = '';
 	let d;
 	try {
 		const r = await api(`a=${view}&${k}=${v}`); d = await r.json();
 		if (!r.ok) throw new Error(d.error || r.status);
-	} catch (e) { err.textContent = 'Could not load data: ' + e.message; return; }
+	} catch (e) { if (id === loads) err.textContent = 'Could not load data: ' + e.message; return; }
+	if (id !== loads) return;
 
 	if (view === 'bill') {
 		const day = (v, o = {}) => new Date(v + 'T12:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...o });
