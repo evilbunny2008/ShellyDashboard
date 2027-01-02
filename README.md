@@ -113,7 +113,51 @@ The tab has three parts, all reading the meter over the same Modbus client:
 
 If you already poll the meter elsewhere and publish `shelly/fast/all` in the same shape, delete the poller nodes.
 
-### 5. Add a login
+### 5. Set up the web server
+
+An example for nginx, with the dashboard at the root of its own site:
+
+```nginx
+server
+{
+	listen 443 ssl;
+	server_name shelly.example.com;
+	root /var/www/shelly;
+	index index.php;
+
+	ssl_certificate     /path/to/fullchain.pem;
+	ssl_certificate_key /path/to/privkey.pem;
+
+	location ~* \.php$
+	{
+		try_files $uri =404;
+		fastcgi_pass unix:/run/php/php-fpm.sock;
+		fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+		include fastcgi_params;
+	}
+
+	location ^~ /.git
+	{
+		deny all;
+	}
+
+	location ^~ /setup/
+	{
+		deny all;
+	}
+
+	location /
+	{
+		try_files $uri $uri/ =404;
+	}
+}
+```
+
+**Keep the two `deny all` blocks**, or their equivalent in another web server. `.git` has the whole repository, including your local commits and any login saved in a remote's URL, and nothing in `setup/` needs to be reached from a browser. If the dashboard is in a folder of another site, put the folder in front, e.g. `/shelly/.git`.
+
+Check it by opening `/.git/config` in a browser. It should be refused.
+
+### 6. Add a login
 
 ```sh
 php setup/passwd.php admin          # generates and prints a random password
@@ -131,7 +175,7 @@ Then browse to the site and sign in. Logins are stored as bcrypt hashes in `user
 
 Changing a password signs that user out everywhere. Five failed sign-ins from one IP within 15 minutes locks that IP out for the rest of the window.
 
-### 6. (Optional) Fill gaps from the meter
+### 7. (Optional) Fill gaps from the meter
 
 The meter keeps its own 1-minute records, so minutes lost to WiFi or restarts can be added later, and minutes logged from fewer than 50 readings corrected. Rows taken from the meter have no `f_avg`; `n` stays the number of readings logged. Energy counters that were logged are never changed.
 
@@ -146,7 +190,7 @@ To keep it filled, run it from cron, e.g. in `/etc/cron.d/shelly-fill-gaps` (adj
 7-59/10 * * * * www-data php /var/www/shelly/setup/fill-gaps.php 2>&1 | logger -t shelly-fill-gaps
 ```
 
-### 7. (Optional) Turn off Shelly Cloud
+### 8. (Optional) Turn off Shelly Cloud
 
 Once local logging is working, disable Cloud in the device web UI (Settings → Shelly Cloud), or run:
 
@@ -255,8 +299,6 @@ All endpoints need a signed-in session and return JSON (`401` otherwise).
 | `setup/node-red-shelly-logger.json` | Node-RED flow: 1 s poller, energy counters and minute logger |
 | `setup/passwd.php` | User management (CLI only) |
 | `setup/fill-gaps.php` | Fills and corrects the log from the meter's own 1-minute records (CLI only) |
-
-`setup/` holds no secrets, but you can block it from the web, e.g. in nginx: `location ^~ /setup/ { deny all; }`.
 
 ## License
 
